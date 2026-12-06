@@ -1,7 +1,7 @@
 {
-  "version": "2.2.0",
+  "version": "2.2.1",
   "recommended": true,
-  "notes": "Nuevo botón 'Código de este equipo' en el menú Más para activación exclusiva por PC y menú simplificado.",
+  "notes": "Corrección del reinicio automático tras actualizar (pythonw) y detección instantánea de nuevas versiones sin esperar caché.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }

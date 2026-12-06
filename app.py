@@ -1025,6 +1025,11 @@ def _open_app_window(url: str, on_close_exit: bool = False) -> None:
         threading.Thread(target=_watch, daemon=True).start()
 
 def main() -> None:
+    import sys as _sys
+    if _sys.stdout is None:
+        _sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if _sys.stderr is None:
+        _sys.stderr = open(os.devnull, "w", encoding="utf-8")
     parser = argparse.ArgumentParser(description="CV Studio — Acero & Corte Láser")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5050)

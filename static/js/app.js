@@ -4894,6 +4894,9 @@
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "No se pudo aplicar la actualización.");
       }
+      if (btnApply) {
+        btnApply.textContent = "🔄 Reiniciando...";
+      }
       if (statusEl) {
         statusEl.textContent = "Aplicando actualización y reiniciando CV Studio... Espera unos segundos.";
       }
@@ -4901,16 +4904,17 @@
       let attempts = 0;
       const pollRestart = setInterval(async () => {
         attempts += 1;
-        if (attempts > 45) {
+        if (attempts > 35) {
           clearInterval(pollRestart);
-          if (statusEl) statusEl.textContent = "Actualización aplicada. Recarga la ventana si no se actualiza sola.";
+          if (btnApply) btnApply.textContent = "✓ Lista";
+          if (statusEl) statusEl.textContent = "Actualización aplicada. Si no recarga sola, cierra y vuelve a abrir CV Studio desde tu Escritorio.";
           return;
         }
         try {
           const ping = await fetch("/api/update/status", { cache: "no-store" });
           if (ping.ok) {
             const info = await ping.json();
-            if (!targetVer || info.currentVersion === targetVer || attempts >= 4) {
+            if (!targetVer || info.currentVersion === targetVer || attempts >= 5) {
               clearInterval(pollRestart);
               location.reload();
             }

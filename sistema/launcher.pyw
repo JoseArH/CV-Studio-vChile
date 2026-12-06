@@ -44,7 +44,7 @@ def main() -> None:
     if sys.version_info < (3, 10) or not deps_ok():
         fallback_to_console("faltan librerias o Python < 3.10")
         return
-    sys.argv = [str(ROOT / "app.py")]
+    sys.argv = [str(ROOT / "app.py"), *sys.argv[1:]]
     import app
     app.main()
 

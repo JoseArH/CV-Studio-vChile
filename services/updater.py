@@ -10,6 +10,7 @@ Principios de seguridad y protección de datos:
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import os
@@ -51,7 +52,7 @@ PROTECTED_TOP_LEVEL = {
 
 PROTECTED_ROOT_EXTENSIONS = {".pdf", ".xlsx", ".env", ".sc", ".lnk"}
 
-_CACHE_TTL_SEC = 900.0  # 15 minutos
+_CACHE_TTL_SEC = 90.0  # 1.5 minutos
 _LAST_CHECK_CACHE: tuple[float, dict[str, Any]] | None = None
 _MAX_ZIP_BYTES = 50 * 1024 * 1024  # 50 MB
 
@@ -164,24 +165,50 @@ def check_for_updates(force: bool = False, base_dir: Path | None = None) -> dict
         _LAST_CHECK_CACHE = (now, result)
         return dict(result)
 
-    # 1) Intenta leer version.json desde raw.githubusercontent.com (rápido y sin límite de 60 req/h)
-    raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/version.json"
+    # 1) Consulta GitHub Contents API (sin caché de 5 min: detecta releases al instante)
+    #    y cae a raw.githubusercontent.com como respaldo si se supera el límite horario.
     remote_info: dict[str, Any] | None = None
     last_err = ""
+    api_url = f"https://api.github.com/repos/{repo}/contents/version.json?ref={branch}"
     try:
         resp = requests.get(
-            raw_url,
+            api_url,
             timeout=4.5,
-            headers={"Cache-Control": "no-cache", "User-Agent": f"CV-Studio/{current_version}"},
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Cache-Control": "no-cache",
+                "User-Agent": f"CV-Studio/{current_version}",
+            },
         )
         if resp.status_code == 200:
-            parsed = resp.json()
-            if isinstance(parsed, dict) and parsed.get("version"):
-                remote_info = parsed
+            body = resp.json()
+            raw_b64 = body.get("content") if isinstance(body, dict) else None
+            if raw_b64:
+                decoded = base64.b64decode(raw_b64).decode("utf-8")
+                parsed = json.loads(decoded)
+                if isinstance(parsed, dict) and parsed.get("version"):
+                    remote_info = parsed
         else:
-            last_err = f"HTTP {resp.status_code}"
+            last_err = f"API HTTP {resp.status_code}"
     except Exception as exc:
         last_err = str(exc)
+
+    if not remote_info:
+        raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/version.json?t={int(now)}"
+        try:
+            resp = requests.get(
+                raw_url,
+                timeout=4.5,
+                headers={"Cache-Control": "no-cache", "User-Agent": f"CV-Studio/{current_version}"},
+            )
+            if resp.status_code == 200:
+                parsed = resp.json()
+                if isinstance(parsed, dict) and parsed.get("version"):
+                    remote_info = parsed
+            else:
+                last_err = f"HTTP {resp.status_code}"
+        except Exception as exc:
+            last_err = str(exc)
 
     if not remote_info:
         result = {
@@ -411,15 +438,16 @@ if (Test-Path $shortcutScript) {{
   powershell -NoProfile -ExecutionPolicy Bypass -File $shortcutScript 2>&1 | Out-File -FilePath $log -Append -Encoding utf8
 }}
 
-# 5. Relanzar servidor sin abrir ventana duplicada (la ventana actual se recarga sola)
-Start-Process -FilePath '{str(pyw_exe).replace("'", "''")}' -ArgumentList 'app.py','--no-browser','--port','{int(port)}' -WorkingDirectory $dst
+# 5. Relanzar servidor via launcher.pyw (redirige stdout/stderr para que pythonw no falle)
+Start-Process -FilePath '{str(pyw_exe).replace("'", "''")}' -ArgumentList 'sistema\\launcher.pyw','--no-browser','--port','{int(port)}' -WorkingDirectory $dst
 "Servidor relanzado en puerto {int(port)}." | Out-File -FilePath $log -Append -Encoding utf8
 """
     script_path.write_text(ps_script, encoding="utf-8")
 
-    creationflags = 0x00000008 | 0x08000000  # DETACHED_PROCESS | CREATE_NO_WINDOW
+    # CREATE_NO_WINDOW (sin DETACHED_PROCESS, que es incompatible en Windows)
+    creationflags = 0x08000000
     subprocess.Popen(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script_path)],
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(script_path)],
         creationflags=creationflags,
         close_fds=True,
     )
