@@ -4932,7 +4932,52 @@
     }
   }
 
+  async function openDeviceCodeModal() {
+    const menu = $("#more-menu-popover");
+    if (menu) menu.classList.add("hidden");
+    const modal = $("#modal-device-code");
+    const valEl = $("#device-code-value");
+    const tierEl = $("#device-code-tier");
+    if (valEl) valEl.textContent = "····-····";
+    if (tierEl) tierEl.textContent = "Consultando identificador del equipo...";
+    if (modal) modal.classList.remove("hidden");
+    try {
+      const res = await fetch("/api/device-code");
+      const data = await res.json();
+      if (!res.ok || !data.code) throw new Error("No se pudo obtener el código.");
+      if (valEl) valEl.textContent = data.code;
+      const tier = data.accessTier && data.accessTier.tier;
+      const tierLabel =
+        tier === "tier1"
+          ? "Estado actual: Claves Full activas (IA + Mapeo laboral)."
+          : tier === "tier2"
+            ? "Estado actual: Claves Básica activas (IA SenseNova)."
+            : "Estado actual: Sin claves activas (modo público / IA local).";
+      if (tierEl) tierEl.textContent = tierLabel;
+    } catch (err) {
+      if (valEl) valEl.textContent = "ERROR";
+      if (tierEl) tierEl.textContent = "No se pudo leer el código de este equipo.";
+    }
+  }
+
   function bindUpdateEvents() {
+    const btnDevCode = $("#btn-device-code");
+    if (btnDevCode) {
+      btnDevCode.addEventListener("click", openDeviceCodeModal);
+    }
+    const btnCopyDev = $("#btn-copy-device-code");
+    if (btnCopyDev) {
+      btnCopyDev.addEventListener("click", async () => {
+        const code = ($("#device-code-value")?.textContent || "").trim();
+        if (!code || code.includes("·") || code === "ERROR") return;
+        try {
+          await navigator.clipboard.writeText(code);
+          showToast(`Código <strong>${escHtml(code)}</strong> copiado al portapapeles.`);
+        } catch (e) {
+          showToast(`Tu código de equipo es: <strong>${escHtml(code)}</strong>`);
+        }
+      });
+    }
     const btnCheck = $("#btn-check-updates");
     if (btnCheck) {
       btnCheck.addEventListener("click", () => {

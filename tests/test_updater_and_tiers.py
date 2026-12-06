@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import app as app_mod
-from services import job_search, local_ai, updater
+from services import device_id, job_search, local_ai, updater
 
 
 def test_version_comparison_and_repo_normalization():
@@ -100,3 +100,20 @@ def test_api_update_status_endpoint(monkeypatch: pytest.MonkeyPatch):
     assert payload["ok"] is True
     assert payload["currentVersion"]
     assert "accessTier" in payload
+
+
+def test_device_code_deterministic_and_endpoint():
+    c1 = device_id.derive_device_code("11111111-2222-3333-4444-555555555555")
+    c2 = device_id.derive_device_code("11111111-2222-3333-4444-555555555555")
+    c3 = device_id.derive_device_code("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+    assert c1 == c2
+    assert c1 != c3
+    assert len(c1) == 9 and c1[4] == "-"
+    assert device_id.normalize_device_code(c1.lower().replace("-", " ")) == c1
+
+    client = app_mod.app.test_client()
+    r = client.get("/api/device-code")
+    assert r.status_code == 200
+    data = r.get_json()
+    assert data["ok"] is True
+    assert len(data["code"]) == 9 and data["code"][4] == "-"

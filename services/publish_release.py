@@ -22,6 +22,7 @@ FORBIDDEN_STAGED_PREFIXES = (
     "docs/fotos_originales/",
     "docs/capturas/",
     "dist_release/",
+    "claves_privadas/",
 )
 FORBIDDEN_EXACT = {".env", "cv studio.lnk", "docs/actualizacion_cv_studio.zip"}
 

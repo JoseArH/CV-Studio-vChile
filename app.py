@@ -83,6 +83,7 @@ from services.job_search import (
     search_jobs_chile,
     verify_job_search_password,
 )
+from services.device_id import get_device_code
 from services.updater import (
     UpdateError,
     check_for_updates,
@@ -657,6 +658,15 @@ def api_jobs_unlock():
     if not verify_job_search_password(body.get("pin")):
         return jsonify({"error": "Contraseña incorrecta."}), 401
     return jsonify({"ok": True})
+
+
+@app.get("/api/device-code")
+def api_device_code():
+    return jsonify({
+        "ok": True,
+        "code": get_device_code(),
+        "accessTier": get_access_tier_status(),
+    })
 
 
 @app.get("/api/update/status")

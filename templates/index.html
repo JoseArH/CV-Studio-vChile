@@ -101,10 +101,10 @@
           <div id="more-menu-popover" class="more-menu-popover hidden" role="menu">
             <button type="button" id="btn-undo" class="menu-item-btn" disabled><span>↶ Deshacer cambio</span><kbd>Ctrl+Z</kbd></button>
             <button type="button" id="btn-ats-audit" class="menu-item-btn"><span>🛡 Auditor ATS &amp; Oferta</span></button>
-            <button type="button" id="btn-import-doc" class="menu-item-btn accent"><span>📄 Importar PDF / Word con IA</span></button>
             <button type="button" id="btn-backups" class="menu-item-btn"><span>💾 Respaldos, JSON y Excel</span></button>
             <button type="button" id="btn-open-ai-modal" class="menu-item-btn"><span>⚙ Configurar IA · SenseNova</span></button>
-            <button type="button" id="btn-check-updates" class="menu-item-btn"><span>🔄 Buscar actualizaciones</span><span id="app-version-tag" class="mini-badge">v2.0.0</span></button>
+            <button type="button" id="btn-device-code" class="menu-item-btn"><span>🔑 Código de este equipo</span></button>
+            <button type="button" id="btn-check-updates" class="menu-item-btn"><span>🔄 Buscar actualizaciones</span><span id="app-version-tag" class="mini-badge">v2.2.0</span></button>
             <div class="menu-divider"></div>
             <div class="ai-top-pill in-menu" id="ai-pill">
               <span class="ai-dot" id="ai-dot"></span>
@@ -1143,6 +1143,28 @@
       <div class="modal-footer">
         <button type="button" id="btn-job-adapt-copy" class="secondary-btn hidden">📋 Copiar resumen</button>
         <button type="button" class="ghost-btn" data-close="modal-job-adapt">Descartar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CÓDIGO ÚNICO DE ESTE EQUIPO -->
+  <div id="modal-device-code" class="modal-backdrop hidden">
+    <div class="modal-box modal-sm" role="dialog" aria-modal="true" aria-label="Código único de este equipo">
+      <div class="modal-header">
+        <h3>🔑 Código de este equipo</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-device-code">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint-text">Comparte este código corto para recibir tu archivo de activación exclusivo para este computador.</p>
+        <div class="device-code-box">
+          <code id="device-code-value" class="device-code-value">····-····</code>
+          <button type="button" id="btn-copy-device-code" class="cta-btn small">📋 Copiar</button>
+        </div>
+        <p id="device-code-tier" class="muted-small" style="margin-top:10px;"></p>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Solo identifica a este PC; no contiene datos personales.</span>
+        <button type="button" class="ghost-btn" data-close="modal-device-code">Cerrar</button>
       </div>
     </div>
   </div>

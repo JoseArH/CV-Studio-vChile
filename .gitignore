@@ -10,6 +10,7 @@ data/
 # Accesos directos y paquetes de distribución generados localmente
 CV Studio.lnk
 dist_release/
+claves_privadas/
 docs/fotos_originales/
 docs/capturas/
 docs/Actualizacion_CV_Studio.zip

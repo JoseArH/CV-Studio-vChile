@@ -4222,3 +4222,29 @@ input[type="range"] {
   gap: 8px;
   margin-top: 2px;
 }
+
+/* ================= MODAL CÓDIGO DE EQUIPO ================= */
+.modal-box.modal-sm {
+  width: min(420px, calc(100vw - 28px));
+}
+
+.device-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--ui-card-alt);
+  border: 1px solid var(--ui-accent-line);
+}
+
+.device-code-value {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--ui-accent);
+  user-select: all;
+}

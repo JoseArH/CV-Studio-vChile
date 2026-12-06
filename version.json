@@ -1,7 +1,7 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "recommended": true,
-  "notes": "Nuevo instalador gráfico para Windows, descarga directa en 1 clic desde GitHub e icono único en el Escritorio.",
+  "notes": "Nuevo botón 'Código de este equipo' en el menú Más para activación exclusiva por PC y menú simplificado.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }
