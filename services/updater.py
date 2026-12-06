@@ -46,6 +46,7 @@ PROTECTED_TOP_LEVEL = {
     "vendor",
     ".git",
     "dist_release",
+    "claves_privadas",
     "__pycache__",
     ".pytest_cache",
 }

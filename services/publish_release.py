@@ -37,12 +37,16 @@ def _run_git(args: list[str], check: bool = True) -> subprocess.CompletedProcess
     )
 
 
-def _suggest_next_version(current: str) -> str:
+def _suggest_next_version(current: str, bump: str = "patch") -> str:
     parts = list(parse_version(current))
     while len(parts) < 3:
         parts.append(0)
-    parts[-1] += 1
-    return ".".join(str(p) for p in parts[:3])
+    major, minor, patch = parts[0], parts[1], parts[2]
+    if bump == "major":
+        return f"{major + 1}.0.0"
+    if bump == "minor":
+        return f"{major}.{minor + 1}.0"
+    return f"{major}.{minor}.{patch + 1}"
 
 
 def _detect_origin_repo() -> str:
@@ -64,9 +68,101 @@ def _audit_staged_files() -> list[str]:
             continue
         if low in FORBIDDEN_EXACT or any(low.startswith(pref) for pref in FORBIDDEN_STAGED_PREFIXES):
             bad.append(norm)
-        elif low.endswith(".pdf") or (low.endswith(".env") and low != ".env.example"):
+        elif low.endswith(".pdf") or low.endswith(".lnk") or (low.endswith(".env") and low != ".env.example"):
             bad.append(norm)
     return bad
+
+
+def get_pending_git_changes() -> list[str]:
+    """Devuelve lista corta de archivos modificados o sin seguimiento en el repo."""
+    if not (BASE_DIR / ".git").is_dir():
+        return []
+    r = _run_git(["status", "--short"], check=False)
+    if r.returncode != 0:
+        return []
+    return [line.rstrip() for line in r.stdout.splitlines() if line.strip()]
+
+
+def publish_release(
+    new_ver: str,
+    notes: str,
+    recommended: bool = True,
+    repo: str | None = None,
+    branch: str | None = None,
+    log_cb=None,
+) -> tuple[bool, str]:
+    """Ejecuta el flujo completo y seguro de publicación hacia GitHub.
+
+    Retorna (ok, mensaje_resumen).
+    """
+    def _log(msg: str) -> None:
+        if callable(log_cb):
+            log_cb(msg)
+
+    clean_ver = str(new_ver or "").strip().lstrip("vV")
+    if not clean_ver or parse_version(clean_ver) == (0,):
+        return False, "Debes ingresar un número de versión válido (ej. 2.2.2)."
+
+    if not (BASE_DIR / ".git").is_dir():
+        return False, "Esta carpeta no tiene un repositorio Git inicializado."
+
+    info = load_local_version_info(BASE_DIR)
+    target_branch = str(branch or info.get("branch") or "main").strip() or "main"
+    target_repo = normalize_repo_slug(repo or info.get("repo") or _detect_origin_repo())
+    if not target_repo:
+        return False, "No se detectó el repositorio de GitHub en version.json ni en git remote origin."
+
+    clean_notes = str(notes or "").strip() or f"Mejoras y correcciones en versión {clean_ver}."
+
+    new_payload = {
+        "version": clean_ver,
+        "recommended": bool(recommended),
+        "notes": clean_notes,
+        "repo": target_repo,
+        "branch": target_branch,
+    }
+    (BASE_DIR / "version.json").write_text(
+        json.dumps(new_payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _log(f"[OK] version.json actualizado a v{clean_ver}.")
+
+    _run_git(["add", "-A"], check=True)
+    bad = _audit_staged_files()
+    if bad:
+        _run_git(["reset"], check=False)
+        files_txt = ", ".join(bad)
+        _log(f"[ALERTA DE SEGURIDAD] Archivos privados bloqueados: {files_txt}")
+        return False, f"Publicación detenida: se detectaron archivos privados en staging ({files_txt})."
+
+    commit_msg = f"Release v{clean_ver}: {clean_notes}"
+    c = _run_git(["commit", "-m", commit_msg], check=False)
+    if c.returncode != 0 and "nothing to commit" not in (c.stdout + c.stderr).lower():
+        err = (c.stderr or c.stdout or "").strip()
+        _log(f"[ERROR] No se pudo crear el commit: {err}")
+        return False, f"No se pudo crear el commit: {err}"
+    _log(f"[OK] Commit listo: {commit_msg}")
+
+    _run_git(["tag", "-f", f"v{clean_ver}"], check=False)
+    _log(f"[OK] Etiqueta v{clean_ver} creada.")
+
+    _log(f"Subiendo rama '{target_branch}' y etiqueta 'v{clean_ver}' a GitHub ({target_repo})...")
+    p = _run_git(["push", "-u", "origin", target_branch], check=False)
+    if p.returncode != 0:
+        err = (p.stderr or p.stdout or "").strip()
+        _log(f"[ERROR] git push falló: {err}")
+        return False, f"No se pudo subir a GitHub:\n{err}"
+
+    t = _run_git(["push", "origin", f"v{clean_ver}", "--force"], check=False)
+    if t.returncode != 0:
+        err = (t.stderr or t.stdout or "").strip()
+        _log(f"[AVISO] No se pudo subir la etiqueta v{clean_ver}: {err}")
+    else:
+        _log(f"[OK] Etiqueta v{clean_ver} subida a GitHub.")
+
+    summary = f"Versión v{clean_ver} publicada correctamente en https://github.com/{target_repo}"
+    _log(f"[LISTO] {summary}")
+    return True, summary
 
 
 def main() -> int:

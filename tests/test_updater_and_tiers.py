@@ -117,3 +117,28 @@ def test_device_code_deterministic_and_endpoint():
     data = r.get_json()
     assert data["ok"] is True
     assert len(data["code"]) == 9 and data["code"][4] == "-"
+
+
+def test_api_open_url_uses_default_browser_and_validates_scheme(monkeypatch: pytest.MonkeyPatch):
+    opened: list[str] = []
+    monkeypatch.setattr(app_mod, "_open_url_in_default_browser", lambda u: opened.append(u))
+    client = app_mod.app.test_client()
+
+    ok_resp = client.post("/api/open-url", json={"url": "https://www.trabajando.cl/oferta/123"})
+    assert ok_resp.status_code == 200
+    assert ok_resp.get_json()["ok"] is True
+    assert opened == ["https://www.trabajando.cl/oferta/123"]
+
+    for bad in ("", "javascript:alert(1)", "file:///C:/Windows/win.ini", "ftp://example.com"):
+        bad_resp = client.post("/api/open-url", json={"url": bad})
+        assert bad_resp.status_code == 400
+        assert bad_resp.get_json()["ok"] is False
+    assert len(opened) == 1
+
+
+def test_publish_release_version_suggestions():
+    from services import publish_release
+
+    assert publish_release._suggest_next_version("2.2.1", "patch") == "2.2.2"
+    assert publish_release._suggest_next_version("2.2.1", "minor") == "2.3.0"
+    assert publish_release._suggest_next_version("2.2.1", "major") == "3.0.0"

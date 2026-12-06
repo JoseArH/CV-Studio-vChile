@@ -942,6 +942,31 @@ def api_restore_backup(filename: str):
         return jsonify({"error": f"No se pudo restaurar el respaldo: {exc}"}), 500
 
 
+def _open_url_in_default_browser(url: str) -> None:
+    """Abre un enlace http(s) en el navegador predeterminado del sistema operativo."""
+    if os.name == "nt" and hasattr(os, "startfile"):
+        os.startfile(url)  # type: ignore[attr-defined]
+    else:
+        webbrowser.open(url)
+
+
+@app.post("/api/open-url")
+def api_open_url():
+    """Abre un enlace externo (ej. oferta laboral) en el navegador por defecto de Windows."""
+    from urllib.parse import urlparse
+
+    body = request.get_json(silent=True) or {}
+    raw_url = str(body.get("url") or "").strip()
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return jsonify({"ok": False, "error": "URL inválida. Solo se permiten enlaces http:// o https://."}), 400
+    try:
+        _open_url_in_default_browser(raw_url)
+        return jsonify({"ok": True})
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"No se pudo abrir el enlace: {exc}"}), 500
+
+
 def _display_url(host: str, port: int) -> str:
     display = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
     return f"http://{display}:{port}"

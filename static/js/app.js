@@ -5006,9 +5006,35 @@
     }
   }
 
+  function bindExternalLinks() {
+    // La ventana de escritorio corre sobre Edge/Chrome en modo --app; los enlaces
+    // target="_blank" se abrirían en ese mismo motor en lugar del navegador por defecto
+    // del sistema. Los delegamos al backend para que Windows use el navegador predeterminado.
+    document.addEventListener("click", (ev) => {
+      if (ev.defaultPrevented) return;
+      const anchor = ev.target && ev.target.closest ? ev.target.closest('a[target="_blank"][href]') : null;
+      if (!anchor) return;
+      const href = (anchor.getAttribute("href") || "").trim();
+      if (!/^https?:\/\//i.test(href)) return;
+      ev.preventDefault();
+      fetch("/api/open-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: href }),
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error("open-url failed");
+        })
+        .catch(() => {
+          window.open(href, "_blank", "noopener,noreferrer");
+        });
+    });
+  }
+
   async function boot() {
     bindStaticEvents();
     bindUpdateEvents();
+    bindExternalLinks();
     try {
       const res = await fetch("/api/cv");
       const data = await res.json();

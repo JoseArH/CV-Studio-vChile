@@ -1,7 +1,7 @@
 {
-  "version": "2.2.1",
+  "version": "2.2.2",
   "recommended": true,
-  "notes": "Corrección del reinicio automático tras actualizar (pythonw) y detección instantánea de nuevas versiones sin esperar caché.",
+  "notes": "Mejoras y correcciones en versión 2.2.2.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }
