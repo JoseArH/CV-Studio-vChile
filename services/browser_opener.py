@@ -1,0 +1,290 @@
+"""Utilidad para abrir enlaces externos en el navegador predeterminado y mostrarlo maximizado al frente."""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+SW_MAXIMIZE = 3
+SW_RESTORE = 9
+GW_OWNER = 4
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+DWMWA_CLOAKED = 14
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_SHOWWINDOW = 0x0040
+ASFW_ANY = -1
+
+
+def parse_browser_exe_names(command: str) -> set[str]:
+    """Extrae los nombres de proceso (.exe) esperados desde el comando del registro de Windows."""
+    text = str(command or "").strip()
+    if not text:
+        return set()
+    match = re.search(r'"([^"]+\.exe)"|(\S+\.exe)', text, re.IGNORECASE)
+    if not match:
+        return set()
+    exe_path = match.group(1) or match.group(2) or ""
+    name = Path(exe_path).name.lower()
+    if not name:
+        return set()
+    names = {name}
+    if name == "launcher.exe" and "opera" in exe_path.lower():
+        names.add("opera.exe")
+    return names
+
+
+def get_default_browser_exes() -> set[str]:
+    """Consulta en el Registro de Windows el navegador predeterminado para enlaces http(s)."""
+    if os.name != "nt":
+        return set()
+    try:
+        import winreg
+    except ImportError:
+        return set()
+
+    for scheme in ("https", "http"):
+        try:
+            key_path = rf"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoice"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+                prog_id, _ = winreg.QueryValueEx(key, "ProgId")
+            prog_id = str(prog_id or "").strip()
+            if not prog_id:
+                continue
+            for root, sub in (
+                (winreg.HKEY_CURRENT_USER, rf"Software\Classes\{prog_id}\shell\open\command"),
+                (winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\shell\open\command"),
+            ):
+                try:
+                    with winreg.OpenKey(root, sub) as cmd_key:
+                        cmd, _ = winreg.QueryValueEx(cmd_key, "")
+                    names = parse_browser_exe_names(str(cmd or ""))
+                    if names:
+                        return names
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return set()
+
+
+def _is_window_cloaked(hwnd: int) -> bool:
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        dwmapi = ctypes.windll.dwmapi
+        cloaked = wintypes.DWORD(0)
+        rc = dwmapi.DwmGetWindowAttribute(
+            wintypes.HWND(hwnd),
+            wintypes.DWORD(DWMWA_CLOAKED),
+            ctypes.byref(cloaked),
+            ctypes.sizeof(cloaked),
+        )
+        return rc == 0 and bool(cloaked.value)
+    except Exception:
+        return False
+
+
+def _get_process_exe_name(pid: int) -> str:
+    if not pid:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return ""
+        try:
+            buf_len = wintypes.DWORD(512)
+            buf = ctypes.create_unicode_buffer(buf_len.value)
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_len)):
+                return Path(buf.value).name.lower()
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        pass
+    return ""
+
+
+def _list_visible_browser_windows(
+    target_exes: set[str] | None = None,
+    excluded_hwnds: set[int] | None = None,
+) -> list[int]:
+    """Lista las ventanas principales visibles (en orden Z) que coinciden con el navegador."""
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    excluded = excluded_hwnds or set()
+    found: list[int] = []
+
+    enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _callback(hwnd: int, _lparam: int) -> bool:
+        if not hwnd or hwnd in excluded:
+            return True
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        if user32.GetWindow(hwnd, GW_OWNER):
+            return True
+        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if ex_style & WS_EX_TOOLWINDOW:
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        title_buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title_buf, length + 1)
+        title = title_buf.value.strip()
+        if not title or "cv studio" in title.lower():
+            return True
+        if not user32.IsIconic(hwnd):
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return True
+            if (rect.right - rect.left) <= 200 or (rect.bottom - rect.top) <= 150:
+                return True
+        if _is_window_cloaked(hwnd):
+            return True
+        if target_exes:
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            exe_name = _get_process_exe_name(int(pid.value))
+            if exe_name not in target_exes:
+                return True
+        found.append(int(hwnd))
+        return True
+
+    user32.EnumWindows(enum_proc_type(_callback), 0)
+    return found
+
+
+def _maximize_and_focus_window(hwnd: int) -> None:
+    """Restaura si estaba minimizada, maximiza y trae al frente la ventana indicada."""
+    if os.name != "nt" or not hwnd:
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    if not user32.IsWindow(hwnd):
+        return
+
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    if not user32.IsZoomed(hwnd):
+        user32.ShowWindow(hwnd, SW_MAXIMIZE)
+
+    fg_hwnd = user32.GetForegroundWindow()
+    cur_tid = kernel32.GetCurrentThreadId()
+    fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+    target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+
+    attached_fg = False
+    attached_target = False
+    try:
+        user32.AllowSetForegroundWindow(ASFW_ANY)
+        if fg_tid and fg_tid != cur_tid:
+            attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+        if target_tid and target_tid not in (cur_tid, fg_tid):
+            attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
+
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if attached_target:
+            user32.AttachThreadInput(cur_tid, target_tid, False)
+        if attached_fg:
+            user32.AttachThreadInput(cur_tid, fg_tid, False)
+
+    if user32.GetForegroundWindow() != hwnd:
+        flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+        user32.SetWindowPos(hwnd, wintypes.HWND(HWND_TOPMOST), 0, 0, 0, 0, flags)
+        user32.SetWindowPos(hwnd, wintypes.HWND(HWND_NOTOPMOST), 0, 0, 0, 0, flags)
+        user32.SetForegroundWindow(hwnd)
+
+
+def _focus_browser_after_open(
+    target_exes: set[str],
+    before_hwnds: list[int],
+    excluded_hwnds: set[int],
+) -> None:
+    """Espera brevemente a que el navegador cargue/abra la pestaña, lo maximiza y lo enfoca."""
+    before_set = set(before_hwnds)
+    chosen_hwnd = 0
+
+    for attempt in range(20):
+        time.sleep(0.15 if attempt > 0 else 0.25)
+        current = _list_visible_browser_windows(target_exes or None, excluded_hwnds)
+        new_hwnds = [h for h in current if h not in before_set]
+        if new_hwnds:
+            chosen_hwnd = new_hwnds[0]
+            break
+        # Si ya había una ventana abierta del navegador, darle un instante para recibir la pestaña
+        # y luego traer la ventana más reciente al frente y maximizada.
+        if before_hwnds and attempt >= 2:
+            for h in before_hwnds:
+                if h in current:
+                    chosen_hwnd = h
+                    break
+            if chosen_hwnd:
+                break
+
+    if not chosen_hwnd:
+        return
+
+    _maximize_and_focus_window(chosen_hwnd)
+    # Reafirmar brevemente por si el navegador recién iniciado aplicó su tamaño guardado al arrancar.
+    time.sleep(0.35)
+    _maximize_and_focus_window(chosen_hwnd)
+
+
+def open_url_in_default_browser(url: str) -> None:
+    """Abre un enlace http(s) en el navegador predeterminado, maximizado y en primer plano."""
+    if os.name != "nt":
+        webbrowser.open(url)
+        return
+
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    fg_hwnd = int(user32.GetForegroundWindow() or 0)
+    excluded: set[int] = set()
+    if fg_hwnd:
+        length = user32.GetWindowTextLengthW(fg_hwnd)
+        if length > 0:
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(fg_hwnd, buf, length + 1)
+            if "cv studio" in buf.value.lower():
+                excluded.add(fg_hwnd)
+
+    target_exes = get_default_browser_exes()
+    before_hwnds = _list_visible_browser_windows(target_exes or None, excluded)
+
+    rc = ctypes.windll.shell32.ShellExecuteW(None, "open", url, None, None, SW_MAXIMIZE)
+    if rc <= 32:
+        if hasattr(os, "startfile"):
+            os.startfile(url)  # type: ignore[attr-defined]
+        else:
+            webbrowser.open(url)
+            return
+
+    threading.Thread(
+        target=_focus_browser_after_open,
+        args=(target_exes, before_hwnds, excluded),
+        daemon=True,
+    ).start()

@@ -2,11 +2,12 @@
 
 ## ⬇️ Descargar e instalar en Windows (1 clic)
 
-[![Descargar CV Studio para Windows](https://img.shields.io/badge/⬇_Descargar_CV_Studio_(Windows)-06b6d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/JoseArH/CV-Studio-vChile/archive/refs/heads/main.zip)
+[![Descargar CV Studio para Windows](https://img.shields.io/badge/⬇_Descargar_CV_Studio_(Windows_.exe)-06b6d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/JoseArH/CV-Studio-vChile/raw/main/CV_Studio_Instalador.exe)
 
-1. **Haz clic en el botón de arriba** para descargar el paquete automáticamente.
-2. **Descomprime la carpeta** y haz doble clic en **`Instalar_CV_Studio.bat`**.
-3. Pulsa **Instalar ahora** en el asistente gráfico: dejará un único icono **CV Studio** en tu Escritorio (y luego puedes borrar la carpeta descargada sin perder nada).
+1. **Haz clic en el botón de arriba** para descargar directamente **`CV_Studio_Instalador.exe`** (un solo archivo, sin descomprimir nada).
+2. **Haz doble clic en `CV_Studio_Instalador.exe`** y pulsa **Instalar ahora**.
+   - *Nota:* Si Windows muestra la pantalla azul *"Windows protegió su PC"* por ser un ejecutable nuevo sin firma comercial, pulsa **Más información → Ejecutar de todas formas**.
+3. En segundos quedará un único icono **CV Studio** en tu Escritorio y Menú Inicio (después puedes borrar `CV_Studio_Instalador.exe` sin problema).
 
 > **Actualizaciones automáticas:** Cuando haya una versión nueva, aparecerá un aviso discreto en la esquina del programa para actualizar con 1 clic, **conservando siempre tu currículum, fotos y archivo `.env` privado**.
 

@@ -51,7 +51,7 @@ PROTECTED_TOP_LEVEL = {
     ".pytest_cache",
 }
 
-PROTECTED_ROOT_EXTENSIONS = {".pdf", ".xlsx", ".env", ".sc", ".lnk"}
+PROTECTED_ROOT_EXTENSIONS = {".pdf", ".xlsx", ".env", ".sc", ".lnk", ".exe"}
 
 _CACHE_TTL_SEC = 90.0  # 1.5 minutos
 _LAST_CHECK_CACHE: tuple[float, dict[str, Any]] | None = None

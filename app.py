@@ -943,11 +943,10 @@ def api_restore_backup(filename: str):
 
 
 def _open_url_in_default_browser(url: str) -> None:
-    """Abre un enlace http(s) en el navegador predeterminado del sistema operativo."""
-    if os.name == "nt" and hasattr(os, "startfile"):
-        os.startfile(url)  # type: ignore[attr-defined]
-    else:
-        webbrowser.open(url)
+    """Abre un enlace http(s) en el navegador predeterminado y lo maximiza al frente."""
+    from services.browser_opener import open_url_in_default_browser
+
+    open_url_in_default_browser(url)
 
 
 @app.post("/api/open-url")

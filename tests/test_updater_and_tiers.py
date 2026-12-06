@@ -142,3 +142,35 @@ def test_publish_release_version_suggestions():
     assert publish_release._suggest_next_version("2.2.1", "patch") == "2.2.2"
     assert publish_release._suggest_next_version("2.2.1", "minor") == "2.3.0"
     assert publish_release._suggest_next_version("2.2.1", "major") == "3.0.0"
+
+
+def test_browser_opener_parses_exe_and_focuses_new_or_existing(monkeypatch: pytest.MonkeyPatch):
+    from services import browser_opener
+
+    assert browser_opener.parse_browser_exe_names(
+        r'"C:\Program Files\Google\Chrome\Application\chrome.exe" --single-argument %1'
+    ) == {"chrome.exe"}
+    assert browser_opener.parse_browser_exe_names(
+        r'"C:\Users\User\AppData\Local\Programs\Opera\launcher.exe" -noautoupdate -- "%1"'
+    ) == {"launcher.exe", "opera.exe"}
+    assert browser_opener.parse_browser_exe_names("") == set()
+
+    focused: list[int] = []
+    monkeypatch.setattr(browser_opener.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(browser_opener, "_maximize_and_focus_window", lambda h: focused.append(h))
+
+    # Caso 1: navegador estaba apagado -> aparece nueva ventana 202
+    calls = {"n": 0}
+    def fake_list_new(_exes, _excl):
+        calls["n"] += 1
+        return [202] if calls["n"] >= 2 else []
+
+    monkeypatch.setattr(browser_opener, "_list_visible_browser_windows", fake_list_new)
+    browser_opener._focus_browser_after_open({"chrome.exe"}, [], {101})
+    assert focused == [202, 202]
+
+    # Caso 2: navegador ya estaba abierto detrás/minimizado (ventana 303) -> enfoca 303
+    focused.clear()
+    monkeypatch.setattr(browser_opener, "_list_visible_browser_windows", lambda _exes, _excl: [303])
+    browser_opener._focus_browser_after_open({"chrome.exe"}, [303], {101})
+    assert focused == [303, 303]
