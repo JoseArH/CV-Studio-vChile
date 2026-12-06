@@ -1,7 +1,7 @@
 {
-  "version": "2.0.0",
-  "recommended": false,
-  "notes": "Versión preparada para actualizaciones automáticas desde GitHub conservando tus datos y claves.",
+  "version": "2.1.0",
+  "recommended": true,
+  "notes": "Nuevo instalador gráfico para Windows, descarga directa en 1 clic desde GitHub e icono único en el Escritorio.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }

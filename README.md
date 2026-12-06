@@ -1,4 +1,16 @@
-﻿# CV Studio — Acero & Corte Láser
+# CV Studio — Acero & Corte Láser
+
+## ⬇️ Descargar e instalar en Windows (1 clic)
+
+[![Descargar CV Studio para Windows](https://img.shields.io/badge/⬇_Descargar_CV_Studio_(Windows)-06b6d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/JoseArH/CV-Studio-vChile/archive/refs/heads/main.zip)
+
+1. **Haz clic en el botón de arriba** para descargar el paquete automáticamente.
+2. **Descomprime la carpeta** y haz doble clic en **`Instalar_CV_Studio.bat`**.
+3. Pulsa **Instalar ahora** en el asistente gráfico: dejará un único icono **CV Studio** en tu Escritorio (y luego puedes borrar la carpeta descargada sin perder nada).
+
+> **Actualizaciones automáticas:** Cuando haya una versión nueva, aparecerá un aviso discreto en la esquina del programa para actualizar con 1 clic, **conservando siempre tu currículum, fotos y archivo `.env` privado**.
+
+---
 
 Aplicación web **100 % local** (Python + Flask) para editar tu currículum una sola vez y exportar **dos PDFs con 1 clic**:
 
