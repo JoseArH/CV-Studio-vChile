@@ -1,0 +1,18 @@
+@echo off
+rem ===========================================================================
+rem  CV Studio - Publicar nueva actualizacion en GitHub
+rem  Actualiza version.json, verifica que no se suban datos ni claves (.env),
+rem  hace commit + tag + push a GitHub para que aparezca el aviso automatico.
+rem ===========================================================================
+setlocal EnableExtensions
+cd /d "%~dp0.."
+title CV Studio - Publicar Actualizacion
+chcp 65001 >nul 2>nul
+
+set "PY=python"
+where py >nul 2>nul && set "PY=py -3"
+if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
+
+%PY% services\publish_release.py
+pause
+endlocal

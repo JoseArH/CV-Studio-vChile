@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="{{ lang or 'es' }}">
+<head>
+  <meta charset="utf-8">
+  <title>{{ doc_title }}</title>
+  <style>
+    @page {
+      size: {{ 'A4' if paper_size == 'a4' else 'letter' }};
+      margin: 22mm 24mm;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #FFFFFF;
+      color: #0F172A;
+      font-family: "Segoe UI", Calibri, Arial, sans-serif;
+      font-size: 10.8pt;
+      line-height: 1.56;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .letter-sheet {
+      width: 100%;
+    }
+
+    .letter-accent-bar {
+      height: 3px;
+      width: 64px;
+      background: #0F4C81;
+      border-radius: 2px;
+      margin-bottom: 18px;
+    }
+
+    .letter-date {
+      text-align: right;
+      color: #334155;
+      font-size: 10pt;
+      margin-bottom: 18px;
+    }
+
+    .letter-meta {
+      margin-bottom: 18px;
+    }
+
+    .letter-recipient {
+      font-size: 10.8pt;
+      color: #0F172A;
+      margin: 0 0 4px 0;
+    }
+
+    .letter-subject {
+      font-size: 10.8pt;
+      font-weight: 700;
+      color: #0F172A;
+      margin: 0;
+    }
+
+    .letter-salutation {
+      margin: 0 0 14px 0;
+      font-weight: 600;
+    }
+
+    .letter-body p {
+      margin: 0 0 12px 0;
+      text-align: justify;
+      white-space: pre-line;
+    }
+
+    .letter-closing {
+      margin: 22px 0 38px 0;
+    }
+
+    .letter-signature {
+      break-inside: avoid;
+      page-break-inside: avoid;
+      display: inline-block;
+      min-width: 240px;
+      padding-top: 8px;
+      border-top: 1px solid #94A3B8;
+    }
+
+    .sig-name {
+      font-weight: 700;
+      font-size: 10.8pt;
+      color: #0F172A;
+    }
+
+    .sig-detail {
+      font-size: 9.8pt;
+      color: #475569;
+      margin-top: 2px;
+    }
+  </style>
+</head>
+<body>
+  <main class="letter-sheet">
+    <div class="letter-accent-bar"></div>
+    {% if letter.date_line %}
+      <div class="letter-date">{{ letter.date_line }}</div>
+    {% endif %}
+
+    {% if letter.recipient_line or letter.subject_line %}
+      <div class="letter-meta">
+        {% if letter.recipient_line %}
+          <p class="letter-recipient">{{ letter.recipient_line }}</p>
+        {% endif %}
+        {% if letter.subject_line %}
+          <p class="letter-subject">{{ letter.subject_line }}</p>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    {% if letter.salutation %}
+      <p class="letter-salutation">{{ letter.salutation }}</p>
+    {% endif %}
+
+    <section class="letter-body">
+      {% for paragraph in letter.paragraphs %}
+        <p>{{ paragraph }}</p>
+      {% endfor %}
+    </section>
+
+    {% if letter.closing %}
+      <p class="letter-closing">{{ letter.closing }}</p>
+    {% endif %}
+
+    <div class="letter-signature">
+      <div class="sig-name">{{ letter.signature_name or "[Nombre de quien recomienda]" }}</div>
+      {% if letter.signature_title %}
+        <div class="sig-detail">{{ letter.signature_title }}</div>
+      {% endif %}
+      {% if letter.signature_org %}
+        <div class="sig-detail">{{ letter.signature_org }}</div>
+      {% endif %}
+      {% if letter.signature_contact %}
+        <div class="sig-detail">{{ letter.signature_contact }}</div>
+      {% endif %}
+    </div>
+  </main>
+</body>
+</html>

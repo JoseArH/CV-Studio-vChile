@@ -1,0 +1,35 @@
+# CV Studio — datos locales, claves privadas y artefactos
+# Los archivos de trabajo contienen datos personales (CV, foto, PDFs) y claves API.
+data/
+*.pdf
+*.sc
+.env
+*.env
+!.env.example
+
+# Accesos directos y paquetes de distribución generados localmente
+CV Studio.lnk
+dist_release/
+docs/fotos_originales/
+docs/capturas/
+docs/Actualizacion_CV_Studio.zip
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Paquete offline de librerías para otro PC (binarios grandes)
+vendor/wheels/
+
+# Sistema / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/
+
+# Respaldos manuales de proyecto
+Curriculum_BAK_*/

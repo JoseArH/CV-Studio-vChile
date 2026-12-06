@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="es" data-theme="dark" data-ui-palette="obsidian_cyan">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="CV Studio — editor local de currículum con Auto-Layout, auditor ATS, plantillas de diseño, tipografías y SenseNova IA.">
+  <title>CV Studio — Estudio de Currículum</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/cv_studio_icon.png') }}">
+  <script>
+    /* Aplica tema y paleta guardados antes del primer pintado para evitar destellos. */
+    (function () {
+      try {
+        var saved = localStorage.getItem("cvstudio.uiTheme") || "dark";
+        var resolved = saved === "light" ? "light" : saved === "auto"
+          ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+          : "dark";
+        var pal = localStorage.getItem("cvstudio.uiPalette") || "obsidian_cyan";
+        document.documentElement.dataset.theme = resolved;
+        document.documentElement.dataset.themePref = saved;
+        document.documentElement.dataset.uiPalette = pal;
+      } catch (e) {
+        document.documentElement.dataset.theme = "dark";
+        document.documentElement.dataset.uiPalette = "obsidian_cyan";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/cv_print.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ================= TOP TOOLBAR (OPCIÓN A · ESTUDIO MINIMALISTA) ================= -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">CV</div>
+        <div class="brand-text">
+          <strong>CV STUDIO</strong>
+          <span>ATS &amp; Visual</span>
+        </div>
+        <div class="styles-menu-wrap">
+          <button type="button" id="btn-styles-menu" class="styles-pill-btn" aria-expanded="false" aria-controls="styles-menu-popover" title="Elegir paleta de colores de la interfaz">Estilos</button>
+          <div id="styles-menu-popover" class="styles-menu-popover hidden" role="dialog" aria-label="Paletas y tema de la interfaz">
+            <div class="card-header-row" style="margin-bottom:8px;">
+              <strong style="font-size:12px;">Paleta de la interfaz</strong>
+              <span class="mini-badge" id="theme-state-badge">Noche</span>
+            </div>
+            <div class="seg-toggle theme-options" id="theme-options" role="group" aria-label="Modo día o noche">
+              <button type="button" class="seg-btn" data-theme-choice="light">☀️ Día</button>
+              <button type="button" class="seg-btn active" data-theme-choice="dark">🌙 Noche</button>
+              <button type="button" class="seg-btn" data-theme-choice="auto">🖥 Sistema</button>
+            </div>
+            <div id="ui-palette-options" class="ui-palette-grid" style="margin-top:8px;"></div>
+          </div>
+        </div>
+        <button id="btn-theme" class="icon-btn theme-btn" title="Cambiar modo Día / Noche (Ctrl+Shift+T)" aria-label="Cambiar tema claro u oscuro">☀</button>
+      </div>
+
+      <div class="toolbar-center">
+        <div class="control-pill">
+          <label for="preset-select">Enfoque</label>
+          <select id="preset-select" title="Enfoque o perfil de postulación activo"></select>
+          <button id="btn-new-preset" class="icon-btn" title="Crear nuevo enfoque de CV desde el actual">+</button>
+          <button id="btn-del-preset" class="icon-btn danger" title="Eliminar enfoque personalizado">✕</button>
+        </div>
+
+        <div class="seg-toggle" role="group" aria-label="Idioma del CV">
+          <button type="button" class="seg-btn active" data-lang="es" title="Currículum en español">ES</button>
+          <button type="button" class="seg-btn" data-lang="en" title="Curriculum in English">EN</button>
+          <button type="button" class="seg-btn" data-lang="pt" title="Currículo em Português">PT</button>
+        </div>
+
+        <!-- Selectores rápidos de tipografía independiente: CV Visual y CV ATS -->
+        <div class="control-pill quick-font-pill font-top-wrap" title="Fuente del CV Visual (con foto)">
+          <span class="font-pill-tag">Visual</span>
+          <button type="button" id="btn-font-top" class="font-top-trigger" aria-expanded="false" aria-controls="font-top-menu">
+            <span id="font-top-label">#1 · Calibri</span>
+            <span class="font-top-caret">▾</span>
+          </button>
+          <select id="sel-font-top" hidden aria-hidden="true"></select>
+          <div id="font-top-menu" class="font-top-menu hidden" role="listbox" aria-label="Elegir fuente para CV Visual"></div>
+        </div>
+
+        <div class="control-pill quick-font-pill font-top-wrap" title="Fuente del CV ATS (monocromo)">
+          <span class="font-pill-tag">ATS</span>
+          <button type="button" id="btn-ats-font-top" class="font-top-trigger" aria-expanded="false" aria-controls="ats-font-top-menu">
+            <span id="ats-font-top-label">#1 · Calibri</span>
+            <span class="font-top-caret">▾</span>
+          </button>
+          <select id="sel-ats-font-top" hidden aria-hidden="true"></select>
+          <div id="ats-font-top-menu" class="font-top-menu hidden" role="listbox" aria-label="Elegir fuente para CV ATS"></div>
+        </div>
+      </div>
+
+      <div class="toolbar-right">
+        <span id="save-status" class="save-badge" title="Sincronizado" aria-label="Sincronizado"></span>
+
+        <!-- Menú compacto ⋯ Más (reduce carga visual manteniendo todas las utilidades) -->
+        <div class="more-menu-wrap">
+          <button type="button" id="btn-more-menu" class="ghost-btn" aria-expanded="false" aria-controls="more-menu-popover" title="Herramientas, IA, respaldos, auditoría e importación">⋯ Más</button>
+          <div id="more-menu-popover" class="more-menu-popover hidden" role="menu">
+            <button type="button" id="btn-undo" class="menu-item-btn" disabled><span>↶ Deshacer cambio</span><kbd>Ctrl+Z</kbd></button>
+            <button type="button" id="btn-ats-audit" class="menu-item-btn"><span>🛡 Auditor ATS &amp; Oferta</span></button>
+            <button type="button" id="btn-import-doc" class="menu-item-btn accent"><span>📄 Importar PDF / Word con IA</span></button>
+            <button type="button" id="btn-backups" class="menu-item-btn"><span>💾 Respaldos, JSON y Excel</span></button>
+            <button type="button" id="btn-open-ai-modal" class="menu-item-btn"><span>⚙ Configurar IA · SenseNova</span></button>
+            <button type="button" id="btn-check-updates" class="menu-item-btn"><span>🔄 Buscar actualizaciones</span><span id="app-version-tag" class="mini-badge">v2.0.0</span></button>
+            <div class="menu-divider"></div>
+            <div class="ai-top-pill in-menu" id="ai-pill">
+              <span class="ai-dot" id="ai-dot"></span>
+              <span class="ai-top-brand">IA</span>
+              <select id="sel-ai-model-top" class="ai-top-select" title="Elegir modelo de IA disponible"></select>
+              <span id="ai-usage-badge" class="ai-usage-badge" title="Peticiones de sesión / estado de cuota">0 usos</span>
+              <button type="button" id="btn-ai-refresh-top" class="icon-btn ai-wheel-btn" title="Actualizar conexión, modelos disponibles y estado con SenseNova">↻</button>
+            </div>
+            <div class="ai-top-pill in-menu gemini-pill" id="gemini-pill">
+              <span class="ai-dot ok" id="gemini-dot"></span>
+              <span class="ai-top-brand">Gemini</span>
+              <select id="sel-gemini-model-top" class="ai-top-select" title="Elegir versión de Gemini para búsqueda laboral"></select>
+              <span id="gemini-usage-badge" class="ai-usage-badge" title="Usos diarios restantes de Gemini (se reinician al final del día)">— rest.</span>
+              <button type="button" id="btn-gemini-refresh-top" class="icon-btn ai-wheel-btn" title="Actualizar usos diarios restantes y modelos de Gemini">↻</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cta-group">
+          <div class="analysis-menu-wrap">
+            <button id="btn-suggestions" type="button" class="ai-action-btn btn-suggestions-lg" aria-expanded="false" aria-controls="analysis-menu-popover" title="Análisis del CV y mapeo laboral en Chile">
+              <span>Análisis</span>
+              <span class="font-top-caret">▾</span>
+            </button>
+            <div id="analysis-menu-popover" class="analysis-menu-popover hidden" role="menu">
+              <button type="button" id="btn-open-cv-analysis" class="menu-item-btn" role="menuitem">
+                <span>✨ Recomendaciones CV</span>
+              </button>
+              <button type="button" id="btn-open-rec-letter" class="menu-item-btn" role="menuitem">
+                <span>✉️ Carta de recomendación</span>
+              </button>
+              <button type="button" id="btn-open-job-search" class="menu-item-btn" role="menuitem">
+                <span>🧭 Mapeo laboral (Chile)</span>
+              </button>
+            </div>
+          </div>
+          <button id="btn-export-both" class="cta-btn" title="Exportar en esta carpeta el CV ATS y el CV Visual (1 clic)">
+            <span class="cta-icon">⬇</span>
+            <span>GENERAR ARCHIVOS</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ================= MAIN WORKSPACE ================= -->
+    <div class="workspace">
+      <!-- LEFT EDITOR PANEL (4 PESTAÑAS LIMPIAS) -->
+      <aside class="editor-panel">
+        <nav class="editor-tabs editor-tabs-4" role="tablist" aria-label="Paneles del editor">
+          <button type="button" class="tab-btn active" data-tab="perfil" role="tab" aria-selected="true" aria-controls="tab-perfil">
+            <span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg></span>
+            <span>Perfil</span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="apariencia" role="tab" aria-selected="false" aria-controls="tab-apariencia">
+            <span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="18" height="8" rx="1.5"/></svg></span>
+            <span>Diseño</span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="contenido" role="tab" aria-selected="false" aria-controls="tab-contenido">
+            <span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></span>
+            <span>Contenido</span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="habilidades" role="tab" aria-selected="false" aria-controls="tab-habilidades">
+            <span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2"/></svg></span>
+            <span>Habilidades</span>
+          </button>
+        </nav>
+
+        <div id="lang-banner" class="info-banner lang-banner-cta hidden">
+          <div class="lang-banner-copy">
+            Editando capa de traducción <strong id="lang-banner-name">Inglés (EN)</strong>. Tus textos base en español permanecen intactos.
+          </div>
+          <button type="button" id="btn-lang-translate-cta" class="lang-translate-big-btn">✨ Traducir con SenseNova</button>
+        </div>
+
+        <div id="preset-banner" class="info-banner preset-note hidden"></div>
+
+        <!-- TAB 1: PERFIL & FOTO -->
+        <section class="tab-pane active" id="tab-perfil" role="tabpanel" aria-label="Perfil y Foto">
+          <div class="import-quickstart-bar">
+            <div class="import-quickstart-copy">
+              <strong>¿Ya tienes un CV en PDF o Word?</strong>
+              <span>Cárgalo y deja que SenseNova IA complete este perfil automáticamente.</span>
+            </div>
+            <button type="button" id="btn-import-doc-banner" class="import-quickstart-btn">📄 Importar PDF / Word</button>
+          </div>
+          <div class="card">
+            <h3 class="card-title">Identidad y Contacto</h3>
+            <div class="form-grid">
+              <div class="field span-2">
+                <label for="inp-fullName">Nombre Completo</label>
+                <input id="inp-fullName" type="text" placeholder="Nombre y Apellidos">
+              </div>
+              <div class="field span-2">
+                <div class="label-row">
+                  <label for="inp-headline">Titular Profesional</label>
+                  <span id="headline-scope-badge" class="mini-badge">Base</span>
+                </div>
+                <input id="inp-headline" type="text" placeholder="Cargo o especialidad principal">
+              </div>
+              <div class="field">
+                <label for="inp-phone">Teléfono</label>
+                <input id="inp-phone" type="text" placeholder="+56 9 ...">
+              </div>
+              <div class="field">
+                <label for="inp-email">Correo Electrónico</label>
+                <input id="inp-email" type="email" placeholder="nombre@correo.com">
+              </div>
+              <div class="field">
+                <label for="inp-location">Ubicación</label>
+                <input id="inp-location" type="text" placeholder="Santiago, Chile">
+              </div>
+              <div class="field">
+                <label for="inp-website">Web / Portafolio (opcional)</label>
+                <input id="inp-website" type="text" placeholder="https://...">
+              </div>
+              <div class="field span-2">
+                <label for="inp-linkedin">LinkedIn</label>
+                <input id="inp-linkedin" type="text" placeholder="https://www.linkedin.com/in/...">
+                <div id="linkedin-warn" class="warn-hint hidden">
+                  ⚠ Detectado enlace acortado (shorturl/bit.ly). Usar tu URL limpia de LinkedIn mejora la confianza de reclutadores y filtros ATS.
+                </div>
+              </div>
+              <div class="field span-2">
+                <div class="label-row">
+                  <label for="inp-summary">Perfil Profesional / Resumen</label>
+                  <span id="summary-counter" class="muted-small">0 caracteres</span>
+                </div>
+                <textarea id="inp-summary" rows="5"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <h3 class="card-title">Fotografía (CV Visual)</h3>
+              <label class="switch-inline">
+                <input id="chk-photo-enabled" type="checkbox">
+                <span>Mostrar foto</span>
+              </label>
+            </div>
+            <div class="photo-editor-grid">
+              <div class="photo-thumb-box">
+                <img id="photo-preview-thumb" alt="Vista previa foto">
+                <div id="photo-res-badge" class="res-badge"></div>
+              </div>
+              <div class="photo-controls">
+                <div class="btn-row">
+                  <label class="secondary-btn file-btn">
+                    Subir Nueva Foto
+                    <input id="inp-photo-file" type="file" accept=".jpg,.jpeg,.png,.webp" hidden>
+                  </label>
+                  <select id="sel-photo-shape" title="Forma del marco">
+                    <option value="square">Marco Cuadrado</option>
+                    <option value="rounded">Marco Redondeado</option>
+                    <option value="circle">Marco Circular</option>
+                  </select>
+                </div>
+                <div class="slider-row">
+                  <label>Zoom <span id="val-photo-zoom">1.0x</span></label>
+                  <input id="rng-photo-zoom" type="range" min="1" max="2.5" step="0.05">
+                </div>
+                <div class="slider-row">
+                  <label>Encuadre X <span id="val-photo-x">0</span></label>
+                  <input id="rng-photo-x" type="range" min="-50" max="50" step="1">
+                </div>
+                <div class="slider-row">
+                  <label>Encuadre Y <span id="val-photo-y">0</span></label>
+                  <input id="rng-photo-y" type="range" min="-50" max="50" step="1">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <h3 class="card-title">Código QR Vectorial (CV Visual)</h3>
+              <label class="switch-inline">
+                <input id="chk-qr-enabled" type="checkbox">
+                <span>Incluir QR</span>
+              </label>
+            </div>
+            <div class="qr-editor-row">
+              <div id="qr-mini-preview" class="qr-mini-box"></div>
+              <div class="form-grid flex-1">
+                <div class="field span-2">
+                  <div class="label-row">
+                    <label for="inp-qr-url">URL destino del QR</label>
+                    <button type="button" id="btn-qr-use-linkedin" class="link-btn">Usar LinkedIn</button>
+                  </div>
+                  <input id="inp-qr-url" type="text" placeholder="https://...">
+                </div>
+                <div class="field span-2">
+                  <label for="inp-qr-label">Etiqueta corta junto al QR</label>
+                  <input id="inp-qr-label" type="text" placeholder="LinkedIn / Portafolio">
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: CONTENIDO MODULAR -->
+        <section class="tab-pane" id="tab-contenido" role="tabpanel" aria-label="Contenido">
+          <div class="add-section-bar">
+            <select id="sel-new-section-type">
+              <option value="experience">Experiencia Profesional</option>
+              <option value="projects">Proyectos / Innovación</option>
+              <option value="education">Formación Académica</option>
+              <option value="certifications">Certificaciones y Cursos</option>
+              <option value="achievements">Logros Destacados / Premios</option>
+              <option value="custom">Sección Personalizada</option>
+            </select>
+            <button id="btn-add-section" type="button" class="secondary-btn">+ Agregar Sección</button>
+          </div>
+          <p class="hint-text">Arrastra las secciones o ítems desde el icono <strong>⋮⋮</strong> para reordenar. Cada cambio recalcula el layout automáticamente.</p>
+          <div id="sections-container" class="sections-list"></div>
+        </section>
+
+        <!-- TAB 3: HABILIDADES UNIFICADAS -->
+        <section class="tab-pane" id="tab-habilidades" role="tabpanel" aria-label="Habilidades">
+          <div class="card-header-row" style="margin-bottom: 10px;">
+            <div>
+              <h3 class="card-title" style="margin:0;">Fuente Única de Habilidades</h3>
+              <p class="hint-text" style="margin:2px 0 0 0;">Edita una sola vez; el CV Visual y el CV ATS se mantienen 100% sincronizados.</p>
+            </div>
+            <button id="btn-add-skill" type="button" class="secondary-btn">+ Agregar</button>
+          </div>
+          <datalist id="skill-categories-list">
+            <option value="CAD y Manufactura">
+            <option value="Automatización y Datos">
+            <option value="Diseño Técnico y Gráfico">
+            <option value="Competencias">
+            <option value="Idiomas">
+          </datalist>
+          <div id="skills-container" class="skills-list"></div>
+          <div class="card" style="margin-top: 12px;">
+            <h4 class="card-title">Vista previa agrupada en CV ATS</h4>
+            <div id="ats-skills-preview" class="ats-skills-preview"></div>
+          </div>
+        </section>
+
+        <!-- TAB 4: DISEÑO (AGRUPA PLANTILLAS, COLORES & MÁRGENES Y AUTO-LAYOUT) -->
+        <section class="tab-pane" id="tab-apariencia" role="tabpanel" aria-label="Diseño">
+          <div class="design-subnav design-subnav-3" role="tablist" aria-label="Secciones de diseño">
+            <button type="button" class="design-sub-btn active" data-subtab="templates">Plantillas</button>
+            <button type="button" class="design-sub-btn" data-subtab="styles">Colores &amp; Márgenes</button>
+            <button type="button" class="design-sub-btn" data-subtab="layout">Auto-Layout</button>
+          </div>
+
+          <!-- SUB-PANEL 1: PLANTILLAS VISUAL + ATS -->
+          <div class="design-subpane active" id="subtab-templates">
+            <div class="card">
+              <div class="card-header-row">
+                <h3 class="card-title">Plantilla de diseño · CV con foto</h3>
+                <span class="mini-badge" id="template-count-badge"></span>
+              </div>
+              <p class="hint-text">14 propuestas visuales de <strong>disposición</strong> para el CV Visual.</p>
+              <div id="template-gallery" class="template-gallery"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header-row">
+                <h3 class="card-title">Plantilla de diseño · CV ATS</h3>
+                <span class="mini-badge" id="ats-template-count-badge"></span>
+              </div>
+              <p class="hint-text">10 diseños monocromos para filtros ATS (incluye formato LaTeX con iconos y opciones de 2 columnas).</p>
+              <div id="ats-template-gallery" class="template-gallery"></div>
+            </div>
+
+            <div class="card">
+              <h3 class="card-title">Proporción y Márgenes · ambos CV</h3>
+              <div class="pro-options-grid">
+                <div class="pro-opt-block">
+                  <span class="pro-opt-label">Tamaño de letra</span>
+                  <div id="font-scale-options" class="pro-choice-group" role="group" aria-label="Tamaño de letra">
+                    <button type="button" class="pro-choice-btn" data-font-scale="compact">
+                      <span class="pro-choice-title">Pequeña</span>
+                      <span class="pro-choice-sub">Más texto</span>
+                    </button>
+                    <button type="button" class="pro-choice-btn active" data-font-scale="recommended">
+                      <span class="pro-choice-title">Estándar</span>
+                      <span class="pro-choice-rec">Recomendada</span>
+                    </button>
+                    <button type="button" class="pro-choice-btn" data-font-scale="large">
+                      <span class="pro-choice-title">Grande</span>
+                      <span class="pro-choice-sub">Mayor lectura</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="pro-opt-block">
+                  <span class="pro-opt-label">Márgenes laterales</span>
+                  <div id="side-margin-options" class="pro-choice-group" role="group" aria-label="Márgenes laterales">
+                    <button type="button" class="pro-choice-btn active" data-side-margin="recommended">
+                      <span class="pro-choice-title">Estándar</span>
+                      <span class="pro-choice-rec">Recomendada</span>
+                    </button>
+                    <button type="button" class="pro-choice-btn" data-side-margin="wide">
+                      <span class="pro-choice-title">Amplios</span>
+                      <span class="pro-choice-sub">Más aire</span>
+                    </button>
+                    <button type="button" class="pro-choice-btn" data-side-margin="extra_wide">
+                      <span class="pro-choice-title">Extra Amplios</span>
+                      <span class="pro-choice-sub">Editorial</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header-row">
+                <h3 class="card-title">Fuente · CV Visual (con foto)</h3>
+                <div class="header-controls">
+                  <label for="sel-font-family" class="muted-small">Menú</label>
+                  <select id="sel-font-family" title="Elegir la fuente del CV Visual"></select>
+                  <span class="mini-badge" id="font-count-badge"></span>
+                </div>
+              </div>
+              <p class="hint-text">18 fuentes recomendadas (#1 a #18) detectadas desde Windows, aplicadas solo al CV Visual. También puedes cambiarla arriba.</p>
+              <div id="font-picker" class="font-picker"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header-row">
+                <h3 class="card-title">Fuente · CV ATS (monocromo)</h3>
+                <div class="header-controls">
+                  <label for="sel-ats-font-family" class="muted-small">Menú</label>
+                  <select id="sel-ats-font-family" title="Elegir la fuente del CV ATS"></select>
+                  <span class="mini-badge" id="ats-font-count-badge"></span>
+                </div>
+              </div>
+              <p class="hint-text">Fuente independiente aplicada solo al CV ATS (independiente de la plantilla elegida). También puedes cambiarla arriba.</p>
+              <div id="ats-font-picker" class="font-picker"></div>
+            </div>
+          </div>
+
+          <!-- SUB-PANEL 2: PALETAS DE COLOR -->
+          <div class="design-subpane" id="subtab-styles">
+            <div class="card">
+              <div class="card-header-row">
+                <h3 class="card-title">Plantilla de paleta · CV Visual</h3>
+                <span class="mini-badge" id="palette-count-badge"></span>
+              </div>
+              <p class="hint-text">20 paletas de color listas para usar en el CV Visual. El CV ATS se mantiene monocromo.</p>
+              <div id="palette-gallery" class="palette-gallery"></div>
+            </div>
+          </div>
+
+          <!-- SUB-PANEL 3: AUTO-LAYOUT -->
+          <div class="design-subpane" id="subtab-layout">
+            <div class="card">
+              <h3 class="card-title">Motor de Auto-Layout Adaptativo</h3>
+              <div class="form-grid">
+                <div class="field span-2">
+                  <label for="sel-layout-mode">Modo de Geometría</label>
+                  <select id="sel-layout-mode">
+                    <option value="auto">Automático (Sidebar → Migración → Banner → Multipágina)</option>
+                    <option value="sidebar">Siempre Barra Lateral (Acero &amp; Corte Láser)</option>
+                    <option value="banner">Siempre Banner Industrial Superior (+35% ancho)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sel-layout-pageTarget">Extensión Objetivo</label>
+                  <select id="sel-layout-pageTarget">
+                    <option value="auto">Automático (1 o 2+ págs.)</option>
+                    <option value="1page">Priorizar 1 Página</option>
+                    <option value="multipage">Permitir Multipágina Holgada</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sel-layout-page2Style">Diseño Página 2+</label>
+                  <select id="sel-layout-page2Style">
+                    <option value="auto">Automático (Ancho útil si sidebar vacío)</option>
+                    <option value="fullwidth">Encabezado compacto + Ancho completo</option>
+                    <option value="sidebar">Continuar Barra Lateral</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sel-layout-skillStyle">Estilo de Habilidades</label>
+                  <select id="sel-layout-skillStyle">
+                    <option value="auto">Automático según cantidad</option>
+                    <option value="bars">Barras con %</option>
+                    <option value="segments">Segmentos CAD (5 bloques)</option>
+                    <option value="levels">Niveles textuales (sin %)</option>
+                    <option value="chips">Chips agrupados por categoría</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sel-layout-density">Densidad Tipográfica</label>
+                  <select id="sel-layout-density">
+                    <option value="auto">Automática</option>
+                    <option value="comfortable">Cómoda</option>
+                    <option value="balanced">Equilibrada</option>
+                    <option value="compact">Compacta (piso 8.6 pt)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sel-layout-eduCols">Columnas Educación / Cert.</label>
+                  <select id="sel-layout-eduCols">
+                    <option value="auto">Automático</option>
+                    <option value="1">1 Columna</option>
+                    <option value="2">2 Columnas</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sel-layout-paper">Tamaño de Papel</label>
+                  <select id="sel-layout-paper">
+                    <option value="letter">Carta (US Letter 8.5×11")</option>
+                    <option value="a4">A4 (210×297 mm)</option>
+                  </select>
+                </div>
+                <div class="field span-2">
+                  <label class="switch-inline">
+                    <input id="chk-layout-migration" type="checkbox">
+                    <span>Permitir migración inteligente de secciones entre barra lateral y cuerpo principal</span>
+                  </label>
+                </div>
+                <div class="field span-2">
+                  <label class="switch-inline">
+                    <input id="chk-layout-openAfter" type="checkbox">
+                    <span>Abrir ambos PDFs automáticamente al finalizar la exportación</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div class="card">
+              <h3 class="card-title">Diagnóstico y resumen del diseño actual</h3>
+              <div id="layout-diagnostics" class="layout-diagnostics"></div>
+              <div id="design-summary" class="design-summary" style="margin-top:10px;"></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- RIGHT LIVE PREVIEW + TELEMETRY + NAVEGADOR PHOTOSHOP -->
+      <main class="preview-panel">
+        <div class="preview-toolbar">
+          <div class="seg-toggle" id="preview-mode-toggle">
+            <button type="button" class="seg-btn active" data-view="visual">CV Visual</button>
+            <button type="button" class="seg-btn" data-view="ats">CV ATS</button>
+            <button type="button" class="seg-btn" data-view="both">Lado a Lado</button>
+          </div>
+          <div class="preview-toolbar-right">
+            <button type="button" id="btn-preview-refresh" class="icon-btn" title="Recalcular la vista previa">↻</button>
+            <div class="zoom-controls">
+              <label for="sel-preview-zoom">Zoom</label>
+              <select id="sel-preview-zoom">
+                <option value="fit">Ajustar</option>
+                <option value="0.65">65%</option>
+                <option value="0.80">80%</option>
+                <option value="1">100%</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- TELEMETRY BAR -->
+        <div class="telemetry-bar" id="telemetry-bar">
+          <div class="telemetry-badges" id="telemetry-badges"></div>
+          <div class="telemetry-occupancy" id="telemetry-occupancy"></div>
+          <div class="telemetry-decisions" id="telemetry-decisions"></div>
+        </div>
+
+        <!-- PREVIEW STAGE -->
+        <div class="preview-stage" id="preview-stage">
+          <div class="preview-column" id="preview-col-visual">
+            <div class="column-caption" id="caption-visual">CV_02_Visual</div>
+            <div class="sheet-zoom-wrap" id="stage-visual"></div>
+          </div>
+          <div class="preview-column hidden" id="preview-col-ats">
+            <div class="column-caption" id="caption-ats">CV_01_ATS</div>
+            <div class="sheet-zoom-wrap" id="stage-ats"></div>
+          </div>
+        </div>
+
+        <!-- NAVEGADOR EN TIEMPO REAL TIPO PHOTOSHOP (VISTA DE LEJOS) -->
+        <div class="preview-minimap-wrap" id="preview-minimap-wrap">
+          <button type="button" id="btn-minimap-toggle" class="minimap-reopen-btn hidden" title="Mostrar navegador en tiempo real">Nav</button>
+          <div class="preview-minimap" id="preview-minimap" data-size="md">
+            <div class="minimap-head">
+              <span>Nav</span>
+              <div class="minimap-margin-bars" id="minimap-margin-bars" role="group" aria-label="Márgenes laterales">
+                <button type="button" class="nav-margin-bar active" data-nav-margin="recommended" title="Márgenes: Estándar (Recomendada)"></button>
+                <button type="button" class="nav-margin-bar" data-nav-margin="wide" title="Márgenes: Amplios"></button>
+                <button type="button" class="nav-margin-bar" data-nav-margin="extra_wide" title="Márgenes: Extra Amplios"></button>
+              </div>
+              <div class="minimap-head-right">
+                <button type="button" id="btn-minimap-vp-toggle" class="minimap-vp-dot-btn active" title="Mostrar u ocultar el recuadro celeste de vista">ON</button>
+                <button type="button" id="btn-minimap-size" class="minimap-size-btn" title="Cambiar tamaño del navegador (S / M / L)">M</button>
+                <span id="minimap-zoom-label">100%</span>
+                <button type="button" id="btn-minimap-close" class="icon-btn" title="Ocultar navegador">×</button>
+              </div>
+            </div>
+            <div class="minimap-body" id="minimap-body" title="Vista global del documento — haz clic para desplazarte">
+              <div class="minimap-canvas" id="minimap-canvas"></div>
+              <div class="minimap-viewport" id="minimap-viewport"></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- MODAL: IMPORTAR PDF O WORD CON SENSENOVA -->
+  <div id="modal-import-doc" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Importar currículum desde PDF o Word con SenseNova">
+      <div class="modal-header">
+        <h3>📄 Construir nuevo CV desde PDF o Word (SenseNova IA)</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-import-doc">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint-text">Sube un currículum previo en <strong>.pdf</strong> o <strong>.docx</strong>. SenseNova deduplicará textos repetidos, separará secciones y estructurará los datos antes de tocar tu CV actual (se guardará un respaldo automático previo).</p>
+        <div class="btn-row wrap-row">
+          <label class="cta-btn small file-btn">
+            <span>📁 Elegir archivo PDF / Word (.docx)</span>
+            <input id="inp-import-document" type="file" accept=".pdf,.docx" hidden>
+          </label>
+          <span id="import-doc-status" class="muted-small">Ningún archivo cargado todavía.</span>
+        </div>
+        <div id="import-doc-preview" class="import-doc-preview hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Tu CV actual no cambia hasta que confirmes abajo.</span>
+        <div class="btn-row">
+          <button type="button" class="ghost-btn" data-close="modal-import-doc">Cancelar</button>
+          <button type="button" id="btn-import-doc-apply" class="cta-btn small hidden">✓ Aplicar como nuevo CV</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ATS AUDITOR & JOB MATCHER -->
+  <div id="modal-ats" class="modal-backdrop hidden">
+    <div class="modal-box modal-xl" role="dialog" aria-modal="true" aria-label="Auditor ATS y comparador con oferta laboral">
+      <div class="modal-header">
+        <h3>Auditor Real de PDF ATS &amp; Comparador con Oferta Laboral</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-ats">✕</button>
+      </div>
+      <div class="modal-body ats-modal-grid">
+        <div class="ats-audit-col">
+          <div class="card-header-row">
+            <h4>Diagnóstico del PDF ATS generado</h4>
+            <button type="button" id="btn-run-audit" class="secondary-btn">Actualizar Auditoría</button>
+          </div>
+          <div id="audit-checks" class="audit-checks-list"></div>
+          <h4 style="margin-top:14px;">Texto en orden de lectura extraído por PyMuPDF</h4>
+          <pre id="audit-raw-text" class="audit-raw-pre"></pre>
+        </div>
+        <div class="ats-jd-col">
+          <h4>Comparar contra Oferta Laboral</h4>
+          <p class="hint-text">Pega la descripción de la vacante para medir cobertura de palabras clave técnicas y detectar términos faltantes.</p>
+          <textarea id="inp-jd-text" rows="7" placeholder="Pega aquí el texto de la oferta laboral (requisitos, herramientas, responsabilidades)..."></textarea>
+          <div class="btn-row" style="margin-top:8px;">
+            <button type="button" id="btn-match-jd" class="cta-btn small">Analizar Coincidencia</button>
+          </div>
+          <div id="jd-match-results" class="jd-results hidden"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: BACKUPS & IMPORT/EXPORT -->
+  <div id="modal-backups" class="modal-backdrop hidden">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Respaldos, importación y portabilidad">
+      <div class="modal-header">
+        <h3>Respaldos, Importación y Portabilidad</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-backups">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="btn-row wrap-row">
+          <a href="/api/export/json" class="secondary-btn">Descargar Respaldo JSON</a>
+          <label class="secondary-btn file-btn">
+            Importar JSON
+            <input id="inp-import-json" type="file" accept=".json" hidden>
+          </label>
+          <label class="secondary-btn file-btn">
+            Importar Excel (.xlsx)
+            <input id="inp-import-xlsx" type="file" accept=".xlsx" hidden>
+          </label>
+        </div>
+        <h4 style="margin-top:16px;">Historial automático de versiones (últimos 25 cambios)</h4>
+        <div id="backups-list" class="backups-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: TRADUCIR CON SENSENOVA -->
+  <div id="modal-translate" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Traducir modificaciones con SenseNova IA">
+      <div class="modal-header">
+        <h3>🌐 Traducir modificaciones con SenseNova IA</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-translate">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="translate-modal-desc" class="hint-text">La IA lee tu texto base en español, aplica contexto de currículum y actualiza la capa <strong id="translate-target-badge">EN</strong> sin tocar el español.</p>
+        <div id="translate-plan-summary" class="ai-callout">Analizando cambios pendientes…</div>
+        <div class="progress-row">
+          <div class="progress-track"><div id="translate-progress-fill" class="progress-fill"></div></div>
+          <span id="translate-progress-label" class="progress-label">0%</span>
+        </div>
+        <div id="translate-log" class="ai-log"></div>
+        <div id="translate-uncertainties" class="ai-callout hidden" style="margin-top:10px;"></div>
+        <label class="switch-inline" style="margin-top:12px;">
+          <input id="chk-translate-view-en" type="checkbox" checked>
+          <span id="translate-view-switch-label">Al terminar, mostrar el CV en este idioma para revisarlo</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <span id="translate-model-label" class="muted-small"></span>
+        <div class="btn-row">
+          <button type="button" id="btn-translate-all" class="ghost-btn" title="Volver a traducir todo el CV aunque no haya cambios">Re-traducir todo</button>
+          <button type="button" id="btn-translate-run" class="cta-btn small">Traducir pendientes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: SUGERENCIAS CON SENSENOVA -->
+  <div id="modal-suggestions" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Sugerencias y mejoras con SenseNova IA">
+      <div class="modal-header">
+        <h3>✨ Sugerencias y mejoras · SenseNova IA</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-suggestions">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="suggest-ai-meta" class="ai-modal-meta"></div>
+        <p class="hint-text">SenseNova analiza tu CV (preset e idioma activos) y propone mejoras de contenido, impacto y compatibilidad ATS.</p>
+        <textarea id="inp-suggest-jd" rows="4" placeholder="(Opcional) Pega aquí la oferta laboral a la que postulas..."></textarea>
+        <div class="btn-row" style="margin-top:8px;">
+          <button type="button" id="btn-suggest-run" class="cta-btn small">✨ Analizar con SenseNova</button>
+          <span id="suggestions-status" class="muted-small"></span>
+        </div>
+        <div id="suggestions-output" class="suggestions-output"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Las sugerencias son propuestas: revísalas antes de aplicarlas.</span>
+        <button type="button" class="ghost-btn" data-close="modal-suggestions">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CARTA DE RECOMENDACIÓN CON SENSENOVA -->
+  <div id="modal-rec-letter" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg rec-modal-box" role="dialog" aria-modal="true" aria-label="Carta de recomendación con SenseNova IA">
+      <div class="modal-header">
+        <h3>✉️ Carta de recomendación · SenseNova IA</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-rec-letter">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="rec-ai-meta" class="ai-modal-meta"></div>
+
+        <div id="rec-stepper" class="rec-stepper" role="navigation" aria-label="Pasos de carta de recomendación">
+          <button type="button" class="rec-step-pill active" data-rec-step="1">1. Configuración</button>
+          <span class="rec-step-sep" aria-hidden="true">›</span>
+          <button type="button" class="rec-step-pill" data-rec-step="2">2. Preguntas clave</button>
+          <span class="rec-step-sep" aria-hidden="true">›</span>
+          <button type="button" class="rec-step-pill" data-rec-step="3">3. Resultado</button>
+        </div>
+
+        <!-- PASO 1: MODO Y CONFIGURACIÓN -->
+        <section id="rec-step-1" class="rec-step-pane">
+          <p class="hint-text">Elige cómo quieres trabajar con SenseNova. La carta prioriza una <strong>perspectiva global</strong> de tus fortalezas profesionales (y puedes añadir un enlace de oferta solo si quieres dar un matiz específico).</p>
+
+          <div class="rec-mode-grid" role="radiogroup" aria-label="Modo de trabajo">
+            <button type="button" class="rec-mode-card active" data-rec-mode="full" aria-pressed="true">
+              <div class="rec-mode-title">✍️ Redacción completa con SenseNova</div>
+              <div class="rec-mode-desc">La app redacta el borrador completo en 3.ª persona, listo para revisar con quien recomienda, editar y descargar en PDF.</div>
+            </button>
+            <button type="button" class="rec-mode-card" data-rec-mode="guide" aria-pressed="false">
+              <div class="rec-mode-title">💡 Recomendaciones y guía</div>
+              <div class="rec-mode-desc">Recibe fortalezas clave, estructura párrafo por párrafo y frases sugeridas para redactar tú mismo tu propia carta.</div>
+            </button>
+          </div>
+
+          <div class="form-grid" style="margin-top:10px;">
+            <div class="field">
+              <label for="sel-rec-relationship">Vínculo con quien recomienda</label>
+              <select id="sel-rec-relationship">
+                <option value="exjefatura">Exjefatura directa / Supervisor</option>
+                <option value="gerencia">Gerencia / Dirección</option>
+                <option value="colega">Colega / Par de equipo</option>
+                <option value="cliente">Cliente / Proveedor / Contraparte</option>
+                <option value="docente">Docente / Tutor académico</option>
+                <option value="otro">Otro vínculo profesional</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sel-rec-tone">Tono de la carta</label>
+              <select id="sel-rec-tone">
+                <option value="formal">Formal corporativo</option>
+                <option value="cercano">Cercano y profesional</option>
+                <option value="tecnico">Técnico / Especialista</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sel-rec-lang">Idioma de la carta</label>
+              <select id="sel-rec-lang">
+                <option value="es">Español</option>
+                <option value="en">English</option>
+                <option value="pt">Português</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="inp-rec-name">Nombre de quien recomienda (opcional)</label>
+              <input id="inp-rec-name" type="text" placeholder="Ej. Carlos Mendoza">
+            </div>
+            <div class="field">
+              <label for="inp-rec-title">Cargo de quien recomienda (opcional)</label>
+              <input id="inp-rec-title" type="text" placeholder="Ej. Jefe de Ingeniería / Gerente de Planta">
+            </div>
+            <div class="field">
+              <label for="inp-rec-org">Empresa o institución (opcional)</label>
+              <input id="inp-rec-org" type="text" placeholder="Ej. Maestranza / Estudio / Universidad">
+            </div>
+            <div class="field span-2">
+              <label for="inp-rec-contact">Correo o teléfono para pie de firma (opcional)</label>
+              <input id="inp-rec-contact" type="text" placeholder="Ej. carlos.mendoza@empresa.cl · +56 9 8765 4321">
+            </div>
+            <div class="field span-2">
+              <label for="inp-rec-offer-url">Link de oferta laboral (opcional)</label>
+              <input id="inp-rec-offer-url" type="url" placeholder="https://... (dejar vacío para perfil global)">
+              <span class="muted-small">Opcional. Si lo dejas vacío, SenseNova destacará tus fortalezas globales sin limitarse a un puesto específico.</span>
+            </div>
+            <div class="field span-2">
+              <label for="inp-rec-extra">Contexto adicional opcional (proyectos, logros o matices que quieras incluir)</label>
+              <textarea id="inp-rec-extra" rows="2" placeholder="Ej. Trabajamos 2 años optimizando procesos de corte láser y validando planos de fabricación..."></textarea>
+            </div>
+          </div>
+
+          <div class="btn-row rec-action-row">
+            <button type="button" id="btn-rec-ask-questions" class="cta-btn small">✨ Analizar perfil y hacer preguntas →</button>
+            <button type="button" id="btn-rec-skip-questions" class="secondary-btn">Saltar preguntas y generar directo</button>
+            <span id="rec-step1-status" class="muted-small"></span>
+          </div>
+        </section>
+
+        <!-- PASO 2: PREGUNTAS INTERACTIVAS -->
+        <section id="rec-step-2" class="rec-step-pane hidden">
+          <div id="rec-offer-status" class="rec-banner hidden"></div>
+          <p id="rec-questions-intro" class="hint-text"></p>
+          <div id="rec-questions-list" class="rec-questions-list"></div>
+          <div class="btn-row rec-action-row">
+            <button type="button" id="btn-rec-back-1" class="ghost-btn">← Volver</button>
+            <button type="button" id="btn-rec-regen-questions" class="secondary-btn">↻ Nuevas preguntas</button>
+            <button type="button" id="btn-rec-generate" class="cta-btn small">✨ Redactar carta completa</button>
+            <span id="rec-step2-status" class="muted-small"></span>
+          </div>
+        </section>
+
+        <!-- PASO 3: RESULTADO -->
+        <section id="rec-step-3" class="rec-step-pane hidden">
+          <div id="rec-step3-status" class="muted-small" style="margin-bottom:8px;"></div>
+
+          <!-- VISTA MODO COMPLETO -->
+          <div id="rec-result-full" class="hidden">
+            <div id="rec-full-highlights" class="rec-highlights-box"></div>
+
+            <div class="rec-letter-editor">
+              <div class="form-grid">
+                <div class="field">
+                  <label for="inp-rec-out-date">Fecha</label>
+                  <input id="inp-rec-out-date" type="text">
+                </div>
+                <div class="field">
+                  <label for="inp-rec-out-recipient">Destinatario</label>
+                  <input id="inp-rec-out-recipient" type="text">
+                </div>
+                <div class="field">
+                  <label for="inp-rec-out-subject">Asunto</label>
+                  <input id="inp-rec-out-subject" type="text">
+                </div>
+                <div class="field">
+                  <label for="inp-rec-out-salutation">Saludo</label>
+                  <input id="inp-rec-out-salutation" type="text">
+                </div>
+                <div class="field span-2">
+                  <label for="inp-rec-out-body">Cuerpo de la carta (editable antes de copiar o descargar PDF)</label>
+                  <textarea id="inp-rec-out-body" rows="10"></textarea>
+                </div>
+                <div class="field">
+                  <label for="inp-rec-out-closing">Despedida</label>
+                  <input id="inp-rec-out-closing" type="text">
+                </div>
+                <div class="field">
+                  <label for="inp-rec-out-sig-name">Nombre en firma</label>
+                  <input id="inp-rec-out-sig-name" type="text">
+                </div>
+                <div class="field">
+                  <label for="inp-rec-out-sig-title">Cargo en firma</label>
+                  <input id="inp-rec-out-sig-title" type="text">
+                </div>
+                <div class="field">
+                  <label for="inp-rec-out-sig-org">Empresa / Institución en firma</label>
+                  <input id="inp-rec-out-sig-org" type="text">
+                </div>
+                <div class="field span-2">
+                  <label for="inp-rec-out-sig-contact">Contacto en firma (opcional)</label>
+                  <input id="inp-rec-out-sig-contact" type="text">
+                </div>
+              </div>
+            </div>
+
+            <div class="rec-refine-bar">
+              <div class="rec-refine-chips">
+                <span class="muted-small">Ajustar con SenseNova:</span>
+                <button type="button" class="rec-chip rec-refine-chip" data-refine="Hazla más concisa y directa manteniendo los logros principales.">Más concisa</button>
+                <button type="button" class="rec-chip rec-refine-chip" data-refine="Haz el tono más formal y ejecutivo.">Más formal</button>
+                <button type="button" class="rec-chip rec-refine-chip" data-refine="Haz el tono más cercano y humano sin perder profesionalismo.">Más cercana</button>
+              </div>
+              <div class="rec-refine-input-row">
+                <input id="inp-rec-refine-custom" type="text" placeholder="Ej. Destaca más el liderazgo o menciona autonomía en proyectos...">
+                <button type="button" id="btn-rec-apply-refine" class="secondary-btn">Aplicar ajuste</button>
+              </div>
+            </div>
+
+            <div class="btn-row rec-action-row">
+              <button type="button" id="btn-rec-back-2" class="ghost-btn">← Ajustar respuestas</button>
+              <button type="button" id="btn-rec-copy-full" class="secondary-btn">📋 Copiar carta</button>
+              <button type="button" id="btn-rec-download-pdf" class="cta-btn small">⬇ Descargar PDF</button>
+            </div>
+          </div>
+
+          <!-- VISTA MODO GUÍA / RECOMENDACIONES -->
+          <div id="rec-result-guide" class="hidden">
+            <div id="rec-guide-content" class="rec-guide-content"></div>
+
+            <div class="rec-guide-draft-box">
+              <label for="inp-rec-guide-draft">Tu borrador (escribe aquí o haz clic en las frases sugeridas para insertarlas)</label>
+              <textarea id="inp-rec-guide-draft" rows="8" placeholder="Redacta aquí tu borrador usando la guía superior..."></textarea>
+            </div>
+
+            <div class="btn-row rec-action-row">
+              <button type="button" id="btn-rec-guide-back-2" class="ghost-btn">← Ajustar respuestas</button>
+              <button type="button" id="btn-rec-copy-guide-draft" class="secondary-btn">📋 Copiar mi borrador</button>
+              <button type="button" id="btn-rec-guide-download-pdf" class="secondary-btn">⬇ Descargar mi borrador en PDF</button>
+              <button type="button" id="btn-rec-switch-to-full" class="cta-btn small">✍️ Prefiero que SenseNova la redacte completa</button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Borrador sugerido para revisar y validar junto a quien recomienda.</span>
+        <button type="button" class="ghost-btn" data-close="modal-rec-letter">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CREAR NUEVO ENFOQUE -->
+  <div id="modal-new-enfoque" class="modal-backdrop hidden">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Crear nuevo enfoque de currículum">
+      <div class="modal-header">
+        <h3>🎯 Nuevo Enfoque de Currículum</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-new-enfoque">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="ai-callout" style="margin-bottom:12px;">
+          <strong>¿Para qué sirve crear un Enfoque?</strong>
+          <p style="margin:6px 0 0 0;">Este espacio te permite tener <strong>más de un tipo de currículum</strong> a partir de una misma base de datos, adaptando tu titular, resumen profesional y diseño al tipo de trabajo o industria a la que postulas, sin perder ni duplicar tu historial.</p>
+        </div>
+        <div class="field">
+          <label for="inp-new-enfoque-name">Nombre del nuevo Enfoque</label>
+          <input id="inp-new-enfoque-name" type="text" placeholder="Ej. Gerencia Ingeniería, Diseño Industrial, Freelance CAD...">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Se creará copiando la configuración del enfoque actual.</span>
+        <div class="btn-row">
+          <button type="button" class="ghost-btn" data-close="modal-new-enfoque">Cancelar</button>
+          <button type="button" id="btn-create-enfoque" class="cta-btn small">Crear Enfoque</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CONFIGURACIÓN DE IA (SENSENOVA) -->
+  <div id="modal-ai-settings" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Configuración de SenseNova IA">
+      <div class="modal-header">
+        <h3>⚙ Asistente SenseNova IA</h3>
+        <div class="btn-row">
+          <button type="button" id="btn-ai-refresh" class="secondary-btn" title="Actualizar modelos disponibles">↻ Actualizar</button>
+          <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-ai-settings">✕</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <p class="hint-text">Conectado a SenseNova (OpenAI-compatible) para traducción ES→EN/PT, sugerencias y lectura automática de PDF/Word.</p>
+        <div class="form-grid">
+          <div class="field">
+            <label for="sel-ai-provider">Proveedor</label>
+            <select id="sel-ai-provider"></select>
+          </div>
+          <div class="field">
+            <label for="sel-ai-model">Modelo</label>
+            <select id="sel-ai-model"></select>
+          </div>
+          <div class="field span-2">
+            <label>Credencial de SenseNova</label>
+            <div class="muted-small" style="padding:6px 0;">Configurada internamente en el servidor (<code>.env</code> / entorno). No se almacena en el navegador.</div>
+          </div>
+          <div class="field span-2">
+            <label for="inp-ai-endpoint">Endpoint del servidor</label>
+            <input id="inp-ai-endpoint" type="text" placeholder="https://token.sensenova.ai/v1">
+          </div>
+          <div class="field">
+            <label for="inp-ai-timeout">Timeout (segundos)</label>
+            <input id="inp-ai-timeout" type="number" min="20" max="600" step="10">
+          </div>
+          <div class="field">
+            <label for="inp-ai-temp">Temperatura</label>
+            <input id="inp-ai-temp" type="number" min="0" max="1" step="0.05">
+          </div>
+        </div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button type="button" id="btn-ai-test" class="secondary-btn">Probar conexión</button>
+          <button type="button" id="btn-ai-save" class="secondary-btn">Guardar ajustes</button>
+          <button type="button" id="btn-open-import-doc" class="secondary-btn">📄 Importar PDF / Word</button>
+          <button type="button" id="btn-ai-translate-tab" class="cta-btn small">🌐 Traducir pendientes</button>
+        </div>
+        <div id="ai-status-box" class="ai-status-box">Conectando con SenseNova…</div>
+        <div id="ai-translation-state" class="ai-translation-state" style="margin-top:8px;">Calculando estado…</div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Los ajustes se guardan en tu perfil local (sin exponer credenciales).</span>
+        <button type="button" class="ghost-btn" data-close="modal-ai-settings">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MAPEO LABORAL (CHILE) -->
+  <div id="modal-job-search" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Mapeo laboral en Chile con Gemini">
+      <div class="modal-header">
+        <h3>🧭 Mapeo laboral (Chile)</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-job-search">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="job-search-meta" class="ai-modal-meta"></div>
+
+        <div id="job-search-lock" class="job-lock-box">
+          <h4>🔒 Acceso protegido</h4>
+          <p class="hint-text">Ingresa la contraseña de acceso para usar el buscador de empleo (solo se solicita una vez en este navegador).</p>
+          <div class="btn-row" style="margin-top:8px;">
+            <input id="inp-job-pin" type="text" inputmode="numeric" autocomplete="off" class="pin-masked-input" placeholder="Contraseña..." style="max-width:190px;">
+            <button type="button" id="btn-job-unlock" class="cta-btn small">Desbloquear</button>
+          </div>
+          <div id="job-lock-error" class="muted-small" style="color:#f87171; margin-top:6px;"></div>
+        </div>
+
+        <div id="job-search-content" class="hidden">
+          <div class="form-grid job-search-grid">
+            <div class="field">
+              <label for="inp-job-sal-min">Sueldo mín. esperado (CLP)</label>
+              <input id="inp-job-sal-min" type="number" min="0" step="50000" placeholder="Ej. 900000">
+            </div>
+            <div class="field">
+              <label for="inp-job-sal-max">Sueldo máx. (CLP, opcional)</label>
+              <input id="inp-job-sal-max" type="number" min="0" step="50000" placeholder="Ej. 4500000">
+            </div>
+            <div class="field">
+              <label for="inp-job-max-days">Antigüedad máxima (días)</label>
+              <input id="inp-job-max-days" type="number" min="1" max="90" value="21">
+            </div>
+            <div class="field">
+              <label for="sel-job-modality">Modalidad</label>
+              <select id="sel-job-modality">
+                <option value="cualquiera">Cualquiera</option>
+                <option value="presencial">Presencial</option>
+                <option value="hibrido">Híbrido</option>
+                <option value="remoto">Remoto</option>
+              </select>
+            </div>
+            <div class="field span-2">
+              <label for="inp-job-address">Dirección exacta o comuna de referencia</label>
+              <div class="address-autocomplete-wrap">
+                <input id="inp-job-address" type="text" autocomplete="off" placeholder="Ej. Av. Irarrázaval 2401, Ñuñoa">
+                <div id="job-address-suggestions" class="address-suggestions hidden" role="listbox" aria-label="Sugerencias de dirección"></div>
+              </div>
+            </div>
+            <div class="field span-2">
+              <label for="inp-job-radius-km">Radio máx. (km) y medio de viaje</label>
+              <div class="radius-transport-row">
+                <input id="inp-job-radius-km" type="number" min="1" max="150" value="20" style="width:76px; flex-shrink:0;">
+                <span id="job-radius-time-hint" class="job-time-hint">(1h–1h 36m)</span>
+                <div class="transport-toggle-group" role="group" aria-label="Medio de transporte">
+                  <button type="button" id="btn-mode-transit" class="transport-btn active" data-mode="transit" aria-pressed="true">🚌 T. público</button>
+                  <button type="button" id="btn-mode-car" class="transport-btn" data-mode="car" aria-pressed="false">🚗 Auto</button>
+                </div>
+              </div>
+            </div>
+            <div class="field span-2">
+              <div class="job-kw-label-row">
+                <label for="inp-job-add-kw">Etiquetas de búsqueda (auto-generadas desde tu Enfoque)</label>
+                <button type="button" id="btn-job-regen-kw" class="link-btn-sm" title="Generar etiquetas con SenseNova">✨ Generar con SenseNova</button>
+              </div>
+              <div class="job-kw-box">
+                <div id="job-keywords-chips" class="job-kw-chips"></div>
+                <input id="inp-job-add-kw" type="text" class="job-kw-add-input" placeholder="+ Agregar etiqueta y Enter...">
+              </div>
+            </div>
+          </div>
+
+          <label class="checkbox-inline" style="margin-top:8px; display:flex; align-items:center; gap:7px; font-size:12px;">
+            <input id="chk-job-exceptions" type="checkbox" checked>
+            <span>Permitir excepciones sobre 3 semanas si destaca por buen sueldo o cercanía a Santiago Centro</span>
+          </label>
+          <p class="hint-text" style="margin-top:6px;">
+            Avisos sin renta muestran <strong>Sueldo no especificado</strong>. Distancia y tiempo estimados desde tu dirección al sector de la oferta.
+          </p>
+
+          <div class="btn-row" style="margin-top:10px;">
+            <button type="button" id="btn-job-search-run" class="cta-btn small">🧭 Buscar ofertas en Chile</button>
+            <span id="job-search-status" class="muted-small"></span>
+          </div>
+
+          <div id="job-search-results" class="job-search-results"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">La búsqueda toma automáticamente tu Enfoque de CV activo.</span>
+        <button type="button" class="ghost-btn" data-close="modal-job-search">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADAPTACIÓN DESCARTABLE PARA OFERTA -->
+  <div id="modal-job-adapt" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Adaptación descartable del CV">
+      <div class="modal-header">
+        <h3>✨ Adaptar CV a esta oferta (Vista previa descartable)</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-job-adapt">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint-text">Esta propuesta <strong>no modifica ni guarda cambios</strong> en tu currículum principal.</p>
+        <div id="job-adapt-status" class="muted-small" style="margin-bottom:8px;"></div>
+        <div id="job-adapt-output" class="job-adapt-preview"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-job-adapt-copy" class="secondary-btn hidden">📋 Copiar resumen</button>
+        <button type="button" class="ghost-btn" data-close="modal-job-adapt">Descartar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AVISO DISCRETO DE ACTUALIZACIÓN EN ESQUINA -->
+  <aside id="update-corner-card" class="update-corner-card hidden" role="status" aria-live="polite">
+    <div class="update-corner-head">
+      <div class="update-corner-title-wrap">
+        <span class="update-corner-dot" aria-hidden="true"></span>
+        <strong id="update-corner-title">Nueva versión disponible</strong>
+      </div>
+      <span id="update-corner-badge" class="update-rec-badge hidden">Se recomienda actualizar</span>
+    </div>
+    <p id="update-corner-notes" class="update-corner-notes"></p>
+    <p class="update-corner-safe">Tus datos del CV y tus claves privadas se conservan intactos.</p>
+    <div id="update-corner-status" class="update-corner-status hidden"></div>
+    <div class="update-corner-actions">
+      <button type="button" id="btn-update-apply" class="cta-btn small">⬆ Actualizar ahora</button>
+      <button type="button" id="btn-update-dismiss" class="ghost-btn small">Más tarde</button>
+    </div>
+  </aside>
+
+  <!-- TOAST -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="{{ url_for('static', filename='js/cv_renderer.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

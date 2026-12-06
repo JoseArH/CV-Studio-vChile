@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>{{ doc_title }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/cv_print.css') }}">
+  <style>
+    @page {
+      size: {{ 'A4' if paper_size == 'a4' else 'letter' }};
+      margin: 0;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <div id="cv-root"></div>
+  <script id="cv-print-payload" type="application/json">{{ payload_json | safe }}</script>
+  <script src="{{ url_for('static', filename='js/cv_renderer.js') }}"></script>
+  <script>
+    (function () {
+      var raw = document.getElementById("cv-print-payload").textContent;
+      var payload = JSON.parse(raw);
+      window.CVRenderer.render(document.getElementById("cv-root"), payload, "{{ variant }}");
+    })();
+  </script>
+</body>
+</html>

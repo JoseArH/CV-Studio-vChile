@@ -1,0 +1,102 @@
+"""Pruebas del sistema de actualizaciones desde GitHub y aislamiento de claves por Tier."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import app as app_mod
+from services import job_search, local_ai, updater
+
+
+def test_version_comparison_and_repo_normalization():
+    assert updater.is_newer_version("2.0.1", "2.0.0") is True
+    assert updater.is_newer_version("v2.1.0", "2.0.9") is True
+    assert updater.is_newer_version("2.0.0", "2.0.0") is False
+    assert updater.is_newer_version("1.9.9", "2.0.0") is False
+
+    assert updater.normalize_repo_slug("usuario/cv-studio") == "usuario/cv-studio"
+    assert updater.normalize_repo_slug("https://github.com/usuario/cv-studio.git") == "usuario/cv-studio"
+    assert updater.normalize_repo_slug("https://evil.example.com/u/r") == ""
+
+
+def test_stage_and_apply_update_preserves_data_and_env(tmp_path: Path):
+    # Simula instalación existente con datos del usuario y archivo .env privado
+    install_dir = tmp_path / "install"
+    (install_dir / "data").mkdir(parents=True)
+    (install_dir / "data" / "cv_master.json").write_text('{"personal":{"fullName":"Usuario Real"}}', encoding="utf-8")
+    (install_dir / ".env").write_text("SENSENOVA_API_KEY=mi-clave-privada\n", encoding="utf-8")
+    (install_dir / "app.py").write_text("# old app", encoding="utf-8")
+    (install_dir / "version.json").write_text('{"version":"2.0.0"}', encoding="utf-8")
+
+    # Crea ZIP estilo GitHub archive intentando colar data/ y .env maliciosos/sobrescritos
+    zip_path = tmp_path / "release.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("cv-studio-main/app.py", "# new app v2.1.0")
+        zf.writestr("cv-studio-main/version.json", '{"version":"2.1.0"}')
+        zf.writestr("cv-studio-main/data/cv_master.json", '{"personal":{"fullName":"BORRADO"}}')
+        zf.writestr("cv-studio-main/.env", "SENSENOVA_API_KEY=ROTA\n")
+        zf.writestr("cv-studio-main/.env.example", "SENSENOVA_API_KEY=\n")
+
+    staged = updater.stage_zip_update(zip_path, tmp_path / "staging")
+    copied = updater.apply_staged_files_directly(staged, install_dir)
+
+    assert copied == 3  # app.py, version.json, .env.example
+    assert (install_dir / "app.py").read_text(encoding="utf-8") == "# new app v2.1.0"
+    assert json.loads((install_dir / "version.json").read_text(encoding="utf-8"))["version"] == "2.1.0"
+    # Datos personales y .env privados intactos
+    assert "Usuario Real" in (install_dir / "data" / "cv_master.json").read_text(encoding="utf-8")
+    assert "mi-clave-privada" in (install_dir / ".env").read_text(encoding="utf-8")
+
+
+def test_access_tiers_without_hardcoded_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    # Sin variables ni .env -> Tier 3 (cero claves)
+    for var in ("SENSENOVA_API_KEY", "GEMINI_API_KEY", "TAVILY_API_KEY", "JOB_SEARCH_PASSWORD"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(local_ai, "_candidate_dotenv_paths", lambda: [tmp_path / "missing.env"])
+
+    assert local_ai.get_sensenova_key() == ""
+    assert job_search.is_job_search_configured() is False
+    assert job_search.verify_job_search_password("8554") is False
+    assert local_ai.get_access_tier_status() == {
+        "tier": "tier3",
+        "hasSenseNova": False,
+        "hasJobSearch": False,
+    }
+
+    # Tier 2: solo SenseNova en .env externo
+    env_file = tmp_path / ".env"
+    env_file.write_text("SENSENOVA_API_KEY=test-sn-key\n", encoding="utf-8")
+    monkeypatch.setattr(local_ai, "_candidate_dotenv_paths", lambda: [env_file])
+
+    assert local_ai.get_sensenova_key() == "test-sn-key"
+    assert job_search.is_job_search_configured() is False
+    assert local_ai.get_access_tier_status()["tier"] == "tier2"
+
+    # Tier 1: todas las claves + PIN
+    env_file.write_text(
+        "SENSENOVA_API_KEY=test-sn-key\n"
+        "GEMINI_API_KEY=test-gem-key\n"
+        "TAVILY_API_KEY=test-tv-key\n"
+        "JOB_SEARCH_PASSWORD=9999\n",
+        encoding="utf-8",
+    )
+    assert job_search.is_job_search_configured() is True
+    assert job_search.verify_job_search_password("9999") is True
+    assert job_search.verify_job_search_password("8554") is False
+    assert local_ai.get_access_tier_status()["tier"] == "tier1"
+
+
+def test_api_update_status_endpoint(monkeypatch: pytest.MonkeyPatch):
+    updater.clear_update_cache()
+    monkeypatch.delenv("CV_UPDATE_REPO", raising=False)
+    client = app_mod.app.test_client()
+    resp = client.get("/api/update/status?force=1")
+    assert resp.status_code == 200
+    payload = resp.get_json()
+    assert payload["ok"] is True
+    assert payload["currentVersion"]
+    assert "accessTier" in payload
