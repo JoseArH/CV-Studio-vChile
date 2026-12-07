@@ -45,12 +45,12 @@
   const JOBS_RADIUS_KEY = "cv_jobs_radius";
   const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
   const UI_PALETTES = [
-    { id: "obsidian_cyan", name: "Azul Rey & Ámbar", colors: ["#0E1422", "#1D4ED8", "#F0B63A"] },
+    { id: "obsidian_cyan", name: "Azul Cobalto & Ámbar", colors: ["#0E1522", "#1964D8", "#F0B63A"] },
     { id: "espresso_bronze", name: "Nogal & Oro Champaña", colors: ["#17120E", "#6E4523", "#EBC14D"] },
-    { id: "plum_rose", name: "Carmesí & Azul Pizarra", colors: ["#1B1216", "#A31D3D", "#6CA6D6"] },
+    { id: "plum_rose", name: "Frambuesa & Azul Pizarra", colors: ["#1B1117", "#B51E66", "#6CA6D6"] },
     { id: "pine_slate", name: "Pasto al Sol & Cobre", colors: ["#11170B", "#4D7C0F", "#E5955E"] },
-    { id: "maritime_navy", name: "Marino & Latón", colors: ["#0E1621", "#1E3F66", "#E0B056"] },
-    { id: "crimson_noir", name: "Obsidiana & Escarlata", colors: ["#101013", "#B81D29", "#94A3B8"] },
+    { id: "titanium_ice", name: "Titanio & Cian Hielo", colors: ["#111418", "#384452", "#52B8D8"] },
+    { id: "crimson_noir", name: "Ónix & Rojo Ladrillo", colors: ["#110F0F", "#AB2A18", "#9EB0C4"] },
   ];
   const UI_PALETTE_IDS = new Set(UI_PALETTES.map((p) => p.id));
 

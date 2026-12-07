@@ -106,7 +106,7 @@ UI_PALETTES = (
     "espresso_bronze",
     "plum_rose",
     "pine_slate",
-    "maritime_navy",
+    "titanium_ice",
     "crimson_noir",
 )
 FONT_SCALE_IDS = ("compact", "recommended", "large")

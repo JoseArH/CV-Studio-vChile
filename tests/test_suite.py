@@ -976,7 +976,7 @@ def test_detect_installed_fonts_and_ui_defaults():
         "espresso_bronze",
         "plum_rose",
         "pine_slate",
-        "maritime_navy",
+        "titanium_ice",
         "crimson_noir",
     )
     js_src = (ROOT_DIR / "static" / "js" / "app.js").read_text(encoding="utf-8")
