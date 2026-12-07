@@ -1,7 +1,7 @@
 {
-  "version": "2.3.0",
-  "recommended": false,
-  "notes": "Nuevo instalador nativo en un solo archivo CV_Studio_Instalador.exe con descarga directa desde GitHub.",
+  "version": "2.4.0",
+  "recommended": true,
+  "notes": "Edición general de la propuesta visual.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }
