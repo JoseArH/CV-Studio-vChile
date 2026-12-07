@@ -971,7 +971,21 @@ def test_detect_installed_fonts_and_ui_defaults():
     assert migrated["ai"]["model"] == "sensenova-6.8-flash"
     assert "apiKey" not in migrated["ai"]
     assert migrated["ui"]["palette"] == "obsidian_cyan"
-    assert storage.UI_PALETTES == ("obsidian_cyan", "espresso_bronze", "plum_rose", "pine_slate")
+    assert storage.UI_PALETTES == (
+        "obsidian_cyan",
+        "espresso_bronze",
+        "plum_rose",
+        "pine_slate",
+        "maritime_navy",
+        "crimson_noir",
+    )
+    js_src = (ROOT_DIR / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    css_src = (ROOT_DIR / "static" / "css" / "app.css").read_text(encoding="utf-8")
+    for pal_id in storage.UI_PALETTES:
+        assert f'id: "{pal_id}"' in js_src
+        if pal_id != "obsidian_cyan":
+            assert f':root[data-ui-palette="{pal_id}"][data-theme="dark"]' in css_src
+            assert f':root[data-ui-palette="{pal_id}"][data-theme="light"]' in css_src
     assert migrated["layout"]["fontScale"] == "recommended"
     assert migrated["layout"]["sideMargin"] == "recommended"
     assert "pt" in migrated["translations"]

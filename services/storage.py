@@ -101,7 +101,14 @@ ATS_TEMPLATE_IDS = (
     "ats_tech_inline",
 )
 UI_THEMES = ("dark", "light", "auto")
-UI_PALETTES = ("obsidian_cyan", "espresso_bronze", "plum_rose", "pine_slate")
+UI_PALETTES = (
+    "obsidian_cyan",
+    "espresso_bronze",
+    "plum_rose",
+    "pine_slate",
+    "maritime_navy",
+    "crimson_noir",
+)
 FONT_SCALE_IDS = ("compact", "recommended", "large")
 SIDE_MARGIN_IDS = ("recommended", "wide", "extra_wide")
 SUPPORTED_LANGUAGES = ("es", "en", "pt")
