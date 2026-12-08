@@ -288,3 +288,117 @@ def open_url_in_default_browser(url: str) -> None:
         args=(target_exes, before_hwnds, excluded),
         daemon=True,
     ).start()
+
+
+_BROWSER_EXE_NAMES = {
+    "msedge.exe",
+    "chrome.exe",
+    "brave.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "chromium.exe",
+}
+
+
+def find_cv_studio_app_windows() -> list[int]:
+    """Lista ventanas visibles de navegador que muestran CV Studio."""
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+    enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _callback(hwnd: int, _lparam: int) -> bool:
+        if not hwnd or not user32.IsWindowVisible(hwnd):
+            return True
+        if user32.GetWindow(hwnd, GW_OWNER):
+            return True
+        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if ex_style & WS_EX_TOOLWINDOW:
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        title_buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title_buf, length + 1)
+        title = title_buf.value.strip().lower()
+        if "cv studio" not in title:
+            return True
+        if _is_window_cloaked(hwnd):
+            return True
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        exe_name = _get_process_exe_name(int(pid.value))
+        if exe_name and exe_name not in _BROWSER_EXE_NAMES:
+            return True
+        found.append(int(hwnd))
+        return True
+
+    user32.EnumWindows(enum_proc_type(_callback), 0)
+    return found
+
+
+def focus_cv_studio_window() -> bool:
+    """Si ya existe una ventana visible de CV Studio, la restaura y la enfoca."""
+    hwnds = find_cv_studio_app_windows()
+    if not hwnds:
+        return False
+    _maximize_and_focus_window(hwnds[0])
+    return True
+
+
+def close_cv_studio_app_windows(timeout_sec: float = 1.0) -> int:
+    """Cierra limpiamente solo las ventanas dedicadas (--app) de CV Studio, sin tocar el navegador personal."""
+    if os.name != "nt":
+        return 0
+    import ctypes
+    from ctypes import wintypes
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*CVStudio*window-profile*' } | Select-Object -ExpandProperty ProcessId",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=0x08000000,
+        )
+        pids = {
+            int(line.strip())
+            for line in (out.stdout or "").splitlines()
+            if line.strip().isdigit()
+        }
+    except Exception:
+        return 0
+
+    if not pids:
+        return 0
+
+    user32 = ctypes.windll.user32
+    WM_CLOSE = 0x0010
+    closed = 0
+    enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _close_cb(hwnd: int, _lparam: int) -> bool:
+        nonlocal closed
+        if not hwnd or not user32.IsWindowVisible(hwnd):
+            return True
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if int(pid.value) in pids:
+            user32.PostMessageW(wintypes.HWND(hwnd), WM_CLOSE, 0, 0)
+            closed += 1
+        return True
+
+    user32.EnumWindows(enum_proc_type(_close_cb), 0)
+    if closed and timeout_sec > 0:
+        time.sleep(min(timeout_sec, 0.5))
+    return closed

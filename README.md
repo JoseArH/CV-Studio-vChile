@@ -43,7 +43,7 @@ Todo se ejecuta en tu equipo: sin CDN, sin cuentas y sin enviar datos a internet
 
 ## Inicio rápido
 
-1. Haz doble clic en **`CV Studio`** (el icono azul/naranja de la raíz). Se abre en su propia ventana de aplicación (Edge/Chrome en modo `--app`, sin consola ni scripts VBS) y al cerrarla se detiene el servidor. Si el acceso directo falla tras mover la carpeta, ejecuta `sistema\Crear_Acceso_Directo.bat`. Alternativas: `sistema\Iniciar_App_CV.bat` (con consola) o `python app.py --browser-tab` (pestaña normal).
+1. Haz doble clic en **`CV Studio`** (el icono azul/naranja de la raíz o tu Escritorio). Se abre en su propia ventana de aplicación (Edge/Chrome en modo `--app`, sin consola ni scripts VBS) y al cerrarla se detiene el servidor. Además, mientras el servidor esté activo verás el icono de **CV Studio** en la bandeja del sistema de Windows (junto al reloj, esquina inferior derecha) para reabrir la app, abrir la carpeta de PDFs o **cerrar CV Studio y detener el servidor** cuando quieras liberar memoria RAM. Si el acceso directo falla tras mover la carpeta, ejecuta `sistema\Crear_Acceso_Directo.bat`. Alternativas: `sistema\Iniciar_App_CV.bat` (con consola), `python app.py --browser-tab` (pestaña normal) o `python app.py --no-tray` (sin icono de bandeja).
 2. Se abrirá `http://127.0.0.1:5050` en tu navegador.
 3. Edita tus datos, prueba presets, cambia entre **ES / EN**, elige paleta y fuente en **Apariencia**.
 4. Pulsa **`Generar Ambos PDFs`**: los dos archivos se actualizan en esta carpeta.

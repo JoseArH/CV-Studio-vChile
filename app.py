@@ -89,7 +89,9 @@ from services.updater import (
     check_for_updates,
     download_and_stage_update,
     launch_external_updater,
+    load_local_version_info,
 )
+from services.tray_icon import WindowsTrayIcon
 from services import storage as storage_service
 from services.storage import (
     ASSETS_DIR,
@@ -108,6 +110,29 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB max upload
 app.config["HOST_GUARD_ENABLED"] = False
 app.config["ALLOWED_HOSTS"] = {"127.0.0.1", "localhost", "::1"}
 _ACTIVE_PORT = 5050
+_TRAY_ICON: WindowsTrayIcon | None = None
+_SHUTDOWN_LOCK = threading.Lock()
+
+
+def shutdown_server(close_app_windows: bool = False) -> None:
+    """Quita el icono de bandeja, cierra la ventana --app si aplica y detiene el servidor."""
+    global _TRAY_ICON
+    with _SHUTDOWN_LOCK:
+        tray = _TRAY_ICON
+        _TRAY_ICON = None
+    if tray is not None:
+        try:
+            tray.stop()
+        except Exception:
+            pass
+    if close_app_windows:
+        try:
+            from services.browser_opener import close_cv_studio_app_windows
+
+            close_cv_studio_app_windows()
+        except Exception:
+            pass
+    os._exit(0)
 
 
 @app.before_request
@@ -696,7 +721,7 @@ def api_update_apply():
         return jsonify({"error": f"No se pudo preparar la actualización: {exc}"}), 500
 
     # Cierra este servidor brevemente para que el actualizador copie archivos sin bloqueos y relance la app.
-    threading.Timer(0.7, lambda: os._exit(0)).start()
+    threading.Timer(0.7, lambda: shutdown_server(close_app_windows=False)).start()
     return jsonify({
         "ok": True,
         "restarting": True,
@@ -1019,6 +1044,7 @@ def _open_app_window(url: str, on_close_exit: bool = False) -> None:
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-session-crashed-bubble",
+        "--disable-background-mode",
     ]
     try:
         proc = subprocess.Popen(cmd)
@@ -1027,11 +1053,11 @@ def _open_app_window(url: str, on_close_exit: bool = False) -> None:
         return
     if on_close_exit:
         def _profile_in_use() -> bool:
-            """True si queda algun proceso del navegador usando el perfil de la ventana."""
+            """True si queda algun proceso principal del navegador usando el perfil de la ventana."""
             try:
                 out = subprocess.run(
                     ["powershell", "-NoProfile", "-Command",
-                     "(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*CVStudio*window-profile*' } | Measure-Object).Count"],
+                     "(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*CVStudio*window-profile*' -and $_.CommandLine -notlike '*--type=*' } | Measure-Object).Count"],
                     capture_output=True, text=True, timeout=20, creationflags=0x08000000,
                 )
                 return int((out.stdout or "0").strip() or 0) > 0
@@ -1045,11 +1071,26 @@ def _open_app_window(url: str, on_close_exit: bool = False) -> None:
             time.sleep(3)
             while _profile_in_use():
                 time.sleep(5)
-            os._exit(0)
+            shutdown_server(close_app_windows=False)
         threading.Thread(target=_watch, daemon=True).start()
+
+
+def _focus_or_open_app_window(url: str, opener, on_close_exit: bool = False, browser_tab: bool = False) -> None:
+    """Enfoca la ventana abierta de CV Studio si existe, o abre una nueva."""
+    if not browser_tab:
+        try:
+            from services.browser_opener import focus_cv_studio_window
+
+            if focus_cv_studio_window():
+                return
+        except Exception:
+            pass
+    opener(url, on_close_exit)
+
 
 def main() -> None:
     import sys as _sys
+    global _ACTIVE_PORT, _TRAY_ICON
     if _sys.stdout is None:
         _sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if _sys.stderr is None:
@@ -1059,8 +1100,8 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5050)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--browser-tab", action="store_true", help="Abrir en una pestaña del navegador en vez de ventana propia")
+    parser.add_argument("--no-tray", action="store_true", help="No mostrar icono en la bandeja del sistema de Windows")
     args = parser.parse_args()
-    global _ACTIVE_PORT
     _ACTIVE_PORT = int(args.port)
     url = _display_url(args.host, args.port)
     opener = (lambda u, close=False: webbrowser.open(u)) if args.browser_tab else _open_app_window
@@ -1071,7 +1112,10 @@ def main() -> None:
             print("  Se abrirá en el navegador para que la uses.")
             print("  (Cierra esa ventana/instancia si quieres iniciar una nueva.)\n")
             if not args.no_browser:
-                threading.Timer(0.4, lambda: opener(url)).start()
+                threading.Timer(
+                    0.4,
+                    lambda: _focus_or_open_app_window(url, opener, on_close_exit=False, browser_tab=args.browser_tab),
+                ).start()
             return
         print(f"\n  [ERROR] El puerto {args.port} está ocupado por otro programa.")
         print(f"  Cierra ese programa o inicia la app con otro puerto:")
@@ -1084,15 +1128,52 @@ def main() -> None:
     else:
         print(f"  [AVISO] Servidor expuesto en {args.host}: sin autenticación. Úsalo solo en una red de confianza.")
 
+    use_tray = (os.name == "nt") and (not args.no_tray) and (os.environ.get("CV_NO_TRAY") != "1")
+    tray: WindowsTrayIcon | None = None
+    if use_tray:
+        try:
+            ver_info = load_local_version_info(BASE_DIR)
+            tray = WindowsTrayIcon(
+                port=int(args.port),
+                icon_path=BASE_DIR / "sistema" / "cv_studio.ico",
+                version=str(ver_info.get("version") or ""),
+                on_open_app=lambda: _focus_or_open_app_window(
+                    url,
+                    opener,
+                    on_close_exit=not args.browser_tab,
+                    browser_tab=args.browser_tab,
+                ),
+                on_open_folder=lambda: os.startfile(str(BASE_DIR)),
+                on_stop_server=lambda: shutdown_server(close_app_windows=True),
+            )
+            if tray.start():
+                _TRAY_ICON = tray
+            else:
+                tray = None
+        except Exception:
+            tray = None
+
     print(f"\n  CV Studio — Acero & Corte Laser")
     print(f"  Servidor local activo en: {url}")
     print(f"  Carpeta de salida PDF:    {BASE_DIR}")
+    if tray is not None:
+        print("  Icono activo en la bandeja del sistema (junto al reloj de Windows).")
     print("  Presiona Ctrl+C para cerrar.\n")
 
     if not args.no_browser:
         threading.Timer(0.9, lambda: opener(url, True)).start()
 
-    app.run(host=args.host, port=args.port, debug=False, threaded=True, use_reloader=False)
+    try:
+        app.run(host=args.host, port=args.port, debug=False, threaded=True, use_reloader=False)
+    finally:
+        with _SHUTDOWN_LOCK:
+            active_tray = _TRAY_ICON
+            _TRAY_ICON = None
+        if active_tray is not None:
+            try:
+                active_tray.stop()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
