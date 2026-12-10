@@ -684,6 +684,30 @@ def detect_installed_fonts() -> list[str]:
     return installed
 
 
+def _validate_sections_and_skills(sections: Any, skills: Any, prefix: str = "") -> list[str]:
+    errors: list[str] = []
+    if sections is not None and not isinstance(sections, list):
+        errors.append(f"'{prefix}sections' debe ser una lista.")
+    if skills is not None and not isinstance(skills, list):
+        errors.append(f"'{prefix}skills' debe ser una lista.")
+    for sec in sections or []:
+        if not isinstance(sec, dict):
+            errors.append(f"Cada sección en '{prefix}sections' debe ser un objeto.")
+            break
+        items = sec.get("items", [])
+        if items is not None and not isinstance(items, list):
+            errors.append(f"La sección '{sec.get('id', '?')}' tiene 'items' que no es lista.")
+            break
+        if any(not isinstance(item, dict) for item in (items or [])[:200]):
+            errors.append(f"La sección '{sec.get('id', '?')}' contiene ítems inválidos.")
+            break
+    for sk in skills or []:
+        if not isinstance(sk, dict):
+            errors.append(f"Cada habilidad en '{prefix}skills' debe ser un objeto.")
+            break
+    return errors
+
+
 def validate_master_structure(data: Any) -> list[str]:
     """Valida los tipos estructurales mínimos del JSON maestro.
 
@@ -696,25 +720,25 @@ def validate_master_structure(data: Any) -> list[str]:
         return ["El JSON raíz debe ser un objeto."]
     if not isinstance(data.get("personal"), (dict, type(None))):
         errors.append("'personal' debe ser un objeto.")
-    for key in ("sections", "skills", "presets"):
-        value = data.get(key)
-        if value is not None and not isinstance(value, list):
-            errors.append(f"'{key}' debe ser una lista.")
-    for sec in data.get("sections") or []:
-        if not isinstance(sec, dict):
-            errors.append("Cada sección debe ser un objeto.")
+    if data.get("presets") is not None and not isinstance(data.get("presets"), list):
+        errors.append("'presets' debe ser una lista.")
+    errors.extend(_validate_sections_and_skills(data.get("sections"), data.get("skills")))
+    for preset in data.get("presets") or []:
+        if not isinstance(preset, dict):
+            errors.append("Cada enfoque debe ser un objeto.")
             break
-        items = sec.get("items", [])
-        if items is not None and not isinstance(items, list):
-            errors.append(f"La sección '{sec.get('id', '?')}' tiene 'items' que no es lista.")
-            break
-        if any(not isinstance(item, dict) for item in (items or [])[:200]):
-            errors.append(f"La sección '{sec.get('id', '?')}' contiene ítems inválidos.")
-            break
-    for sk in data.get("skills") or []:
-        if not isinstance(sk, dict):
-            errors.append("Cada habilidad debe ser un objeto.")
-            break
+        ov = preset.get("overrides")
+        if isinstance(ov, dict):
+            if ov.get("personal") is not None and not isinstance(ov.get("personal"), dict):
+                errors.append(f"El enfoque '{preset.get('id', '?')}' tiene 'personal' inválido.")
+                break
+            errors.extend(
+                _validate_sections_and_skills(
+                    ov.get("sections"),
+                    ov.get("skills"),
+                    prefix=f"presets[{preset.get('id', '?')}].overrides.",
+                )
+            )
     if errors:
         return errors[:10]
     if data.get("layout") is not None and not isinstance(data.get("layout"), dict):
@@ -1186,9 +1210,14 @@ def resolve_cv(
         preset = presets[0]
         active_preset_id = preset.get("id", "preset-integral")
 
+    overrides = (preset or {}).get("overrides") or {}
     translations = (data.get("translations") or {}).get(active_lang, {}) if active_lang != "es" else {}
 
     personal = copy.deepcopy(data.get("personal") or {})
+    if isinstance(overrides.get("personal"), dict):
+        for k, v in overrides["personal"].items():
+            if v is not None and v != "":
+                personal[k] = v
     if translations and isinstance(translations.get("personal"), dict):
         for k, v in translations["personal"].items():
             if v is not None and v != "":
@@ -1200,6 +1229,8 @@ def resolve_cv(
 
     photo = copy.deepcopy(data.get("photo") or {})
     layout = copy.deepcopy(data.get("layout") or {})
+    if isinstance(overrides.get("layout"), dict):
+        layout.update({k: v for k, v in overrides["layout"].items() if v is not None})
     # Sanea los ids visuales: cualquier valor desconocido cae al valor seguro.
     layout["palette"] = layout.get("palette") if layout.get("palette") in PALETTE_IDS else "steel_cyan"
     layout["fontFamily"] = layout.get("fontFamily") if layout.get("fontFamily") in FONT_IDS else "calibri"
@@ -1214,9 +1245,9 @@ def resolve_cv(
     layout["atsTemplate"] = layout.get("atsTemplate") if layout.get("atsTemplate") in ATS_TEMPLATE_IDS else "ats_classic"
     layout["paperSize"] = "a4" if layout.get("paperSize") == "a4" else "letter"
 
-    # Apply language translations to sections & items
+    # Apply language translations to sections & items (using preset independent sections if present)
     sec_trans = (translations.get("sections") or {}) if translations else {}
-    raw_sections = data.get("sections")
+    raw_sections = overrides.get("sections") if isinstance(overrides.get("sections"), list) else data.get("sections")
     sections_raw = copy.deepcopy(raw_sections) if isinstance(raw_sections, list) else []
     for sec in sections_raw:
         st = sec_trans.get(sec.get("id", ""), {})
@@ -1233,9 +1264,9 @@ def resolve_cv(
                         if field in it and it[field] is not None:
                             item[field] = it[field]
 
-    # Apply language translations to skills
+    # Apply language translations to skills (using preset independent skills if present)
     sk_trans = (translations.get("skills") or {}) if translations else {}
-    raw_skills = data.get("skills")
+    raw_skills = overrides.get("skills") if isinstance(overrides.get("skills"), list) else data.get("skills")
     skills_raw = copy.deepcopy(raw_skills) if isinstance(raw_skills, list) else []
     for sk in skills_raw:
         tr = sk_trans.get(sk.get("id", ""), {})
@@ -1244,8 +1275,7 @@ def resolve_cv(
                 if tr.get(field):
                     sk[field] = tr[field]
 
-    # Apply preset overrides
-    overrides = (preset or {}).get("overrides") or {}
+    # Apply preset headline/summary overrides
     if active_lang == "es":
         if overrides.get("headline"):
             personal["headline"] = overrides["headline"]
@@ -1261,9 +1291,6 @@ def resolve_cv(
             personal["summary"] = p_trans["summary"]
         elif overrides.get("summary"):
             personal["summary"] = overrides["summary"]
-
-    if isinstance(overrides.get("layout"), dict):
-        layout.update({k: v for k, v in overrides["layout"].items() if v is not None})
 
     disabled_secs = set(overrides.get("disabledSections") or [])
     disabled_items = set(overrides.get("disabledItems") or [])

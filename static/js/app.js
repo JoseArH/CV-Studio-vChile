@@ -299,6 +299,73 @@
     return presets.find((p) => p.id === state.master.activePresetId) || presets[0] || null;
   }
 
+  function isIndependentPreset(preset) {
+    const p = preset || getActivePreset();
+    if (!p || !p.overrides) return false;
+    return Boolean(
+      p.overrides.independent ||
+      Array.isArray(p.overrides.sections) ||
+      Array.isArray(p.overrides.skills)
+    );
+  }
+
+  function ensureIndependentPresetStorage(preset) {
+    const p = preset || getActivePreset();
+    if (!p) return null;
+    if (!p.overrides || typeof p.overrides !== "object") p.overrides = {};
+    p.overrides.independent = true;
+    if (!p.overrides.personal || typeof p.overrides.personal !== "object") {
+      p.overrides.personal = clone((state.master && state.master.personal) || {});
+    }
+    if (!Array.isArray(p.overrides.sections)) {
+      p.overrides.sections = clone((state.master && state.master.sections) || []);
+    }
+    if (!Array.isArray(p.overrides.skills)) {
+      p.overrides.skills = clone((state.master && state.master.skills) || []);
+    }
+    if (!p.overrides.layout || typeof p.overrides.layout !== "object") {
+      p.overrides.layout = {};
+    }
+    return p.overrides;
+  }
+
+  function getEditableSections() {
+    const preset = getActivePreset();
+    if (isIndependentPreset(preset)) {
+      return ensureIndependentPresetStorage(preset).sections;
+    }
+    return (state.master && Array.isArray(state.master.sections) ? state.master.sections : []);
+  }
+
+  function getEditableSkills() {
+    const preset = getActivePreset();
+    if (isIndependentPreset(preset)) {
+      return ensureIndependentPresetStorage(preset).skills;
+    }
+    return (state.master && Array.isArray(state.master.skills) ? state.master.skills : []);
+  }
+
+  function getEditableLayout() {
+    const base = (state.master && state.master.layout) || {};
+    const preset = getActivePreset();
+    if (isIndependentPreset(preset)) {
+      const ovLayout = (preset.overrides && preset.overrides.layout) || {};
+      return { ...base, ...ovLayout };
+    }
+    return base;
+  }
+
+  function setEditableLayoutField(key, val) {
+    const preset = getActivePreset();
+    if (isIndependentPreset(preset)) {
+      const ov = ensureIndependentPresetStorage(preset);
+      ov.layout[key] = val;
+    } else if (state.master) {
+      if (!state.master.layout) state.master.layout = {};
+      state.master.layout[key] = val;
+    }
+  }
+
   function ensureLangNode(lang) {
     const m = state.master;
     const key = lang === "pt" ? "pt" : "en";
@@ -323,8 +390,14 @@
     const preset = presets.find((p) => p.id === m.activePresetId) || presets[0] || null;
     const presetId = preset ? preset.id : "preset-integral";
     const tr = lang !== "es" && m.translations && m.translations[lang] ? m.translations[lang] : null;
+    const ov = (preset && preset.overrides) || {};
 
     const personal = m.personal || {};
+    if (ov.personal && typeof ov.personal === "object") {
+      for (const [k, v] of Object.entries(ov.personal)) {
+        if (v !== null && v !== "") personal[k] = v;
+      }
+    }
     if (tr && tr.personal) {
       for (const [k, v] of Object.entries(tr.personal)) {
         if (v !== null && v !== "") personal[k] = v;
@@ -335,7 +408,7 @@
     if (tr && tr.qrLabel) qr.label = tr.qrLabel;
 
     const layout = m.layout || {};
-    let sections = m.sections || [];
+    let sections = Array.isArray(ov.sections) ? ov.sections : (m.sections || []);
     if (tr && tr.sections) {
       for (const sec of sections) {
         const st = tr.sections[sec.id];
@@ -354,7 +427,7 @@
       }
     }
 
-    const skills = m.skills || [];
+    const skills = Array.isArray(ov.skills) ? ov.skills : (m.skills || []);
     if (tr && tr.skills) {
       for (const sk of skills) {
         const st = tr.skills[sk.id];
@@ -365,7 +438,6 @@
       }
     }
 
-    const ov = (preset && preset.overrides) || {};
     if (lang === "es") {
       if (ov.headline) personal.headline = ov.headline;
       if (ov.summary) personal.summary = ov.summary;
@@ -427,7 +499,7 @@
   }
 
   function findSecById(secId) {
-    return (state.master && Array.isArray(state.master.sections) ? state.master.sections : []).find((s) => s.id === secId) || null;
+    return getEditableSections().find((s) => s.id === secId) || null;
   }
 
   function findItemById(secId, itemId) {
@@ -437,7 +509,7 @@
   }
 
   function findSkillById(skillId) {
-    return (state.master && Array.isArray(state.master.skills) ? state.master.skills : []).find((sk) => sk.id === skillId) || null;
+    return getEditableSkills().find((sk) => sk.id === skillId) || null;
   }
 
   function attachHandleDrag(el, handleEl) {
@@ -646,7 +718,7 @@
     ];
     if (report.variant === "visual" && window.CVRenderer && state.master) {
       const CVR = window.CVRenderer;
-      const layout = state.master.layout || {};
+      const layout = getEditableLayout();
       const pal = CVR.PALETTES.find((p) => p.id === CVR.safePalette(layout.palette));
       const font = CVR.FONTS.find((f) => f.id === CVR.safeFont(layout.fontFamily));
       if (report.template && report.template !== "auto" && report.templateName) {
@@ -656,7 +728,7 @@
       if (font) badges.push(`<span class="t-badge">Fuente: ${font.name}</span>`);
     } else if (report.variant === "ats" && window.CVRenderer && state.master) {
       const CVR = window.CVRenderer;
-      const layout = state.master.layout || {};
+      const layout = getEditableLayout();
       const font = CVR.FONTS.find((f) => f.id === CVR.safeFont(layout.atsFontFamily || layout.fontFamily));
       if (report.atsTemplateName) {
         badges.push(`<span class="t-badge">ATS: ${report.atsTemplateName}</span>`);
@@ -687,7 +759,7 @@
     const stage = $("#preview-stage");
     const mode = state.previewMode;
     const zoomPref = state.previewZoom;
-    const pageW = state.master && state.master.layout && state.master.layout.paperSize === "a4" ? 794 : 816;
+    const pageW = getEditableLayout().paperSize === "a4" ? 794 : 816;
 
     let scale = 1;
     if (zoomPref === "fit") {
@@ -773,6 +845,8 @@
       .map((p) => `<option value="${escHtml(p.id)}" ${p.id === m.activePresetId ? "selected" : ""}>${escHtml(p.name)}</option>`)
       .join("");
     $("#btn-del-preset").disabled = (m.presets || []).length <= 1 || m.activePresetId === "preset-integral";
+    const renameBtn = $("#btn-rename-preset");
+    if (renameBtn) renameBtn.disabled = !getActivePreset();
 
     const lang = getActiveLang();
     $$("[data-lang]").forEach((btn) => btn.classList.toggle("active", btn.dataset.lang === lang));
@@ -787,6 +861,7 @@
     const lang = getActiveLang();
     const preset = getActivePreset();
     const ov = (preset && preset.overrides) || {};
+    const independent = isIndependentPreset(preset);
 
     if (field === "headline" || field === "summary") {
       if (lang !== "es") {
@@ -802,6 +877,9 @@
       const tr = (state.master.translations && state.master.translations[lang] && state.master.translations[lang].personal) || {};
       if (tr[field]) return tr[field];
     }
+    if (independent && ov.personal && ov.personal[field] !== undefined && ov.personal[field] !== null) {
+      return ov.personal[field];
+    }
     return (state.master.personal && state.master.personal[field]) || "";
   }
 
@@ -809,6 +887,16 @@
     const lang = getActiveLang();
     const preset = getActivePreset();
     const isCustomPreset = preset && preset.id !== "preset-integral";
+    const independent = isIndependentPreset(preset);
+
+    if (independent && lang === "es") {
+      const ov = ensureIndependentPresetStorage(preset);
+      ov.personal[field] = val;
+      if (field === "headline" || field === "summary") {
+        ov[field] = val;
+      }
+      return;
+    }
 
     if ((field === "headline" || field === "summary") && isCustomPreset) {
       if (lang !== "es") {
@@ -835,23 +923,46 @@
     const m = state.master;
     const preset = getActivePreset();
     const isCustomPreset = preset && preset.id !== "preset-integral";
+    const independent = isIndependentPreset(preset);
 
     const pb = $("#preset-banner");
-    if (isCustomPreset) {
+    if (isCustomPreset || independent) {
       pb.classList.remove("hidden");
-      pb.innerHTML = `<span>Enfoque activo: <strong>${escHtml(preset.name)}</strong> — El Titular y Resumen que edites aquí son propios de este enfoque.</span>
-        <button type="button" id="btn-reset-preset-text" class="link-btn">Usar texto base</button>`;
-      $("#btn-reset-preset-text").onclick = () => {
-        commitChange(() => {
-          preset.overrides.headline = null;
-          preset.overrides.summary = null;
-        }, { reRenderEditors: true });
+      const msg = independent
+        ? `<span>Enfoque independiente: <strong>${escHtml(preset.name)}</strong> — Perfil, secciones, habilidades y diseño son propios de este enfoque y no alteran tu CV base.</span>`
+        : `<span>Enfoque activo: <strong>${escHtml(preset.name)}</strong> — El Titular y Resumen que edites aquí son propios de este enfoque.</span>`;
+      pb.innerHTML = `${msg}
+        <div class="btn-row">
+          <button type="button" id="btn-rename-preset-banner" class="link-btn">✎ Renombrar</button>
+          <button type="button" id="btn-restructure-preset-banner" class="link-btn">✨ Reestructurar con IA</button>
+          ${independent ? "" : '<button type="button" id="btn-reset-preset-text" class="link-btn">Usar texto base</button>'}
+        </div>`;
+      $("#btn-rename-preset-banner").onclick = () => {
+        const topBtn = $("#btn-rename-preset");
+        if (topBtn) topBtn.click();
       };
+      $("#btn-restructure-preset-banner").onclick = () => {
+        if (typeof window.__openEnfoqueRestructureWizard === "function") {
+          window.__openEnfoqueRestructureWizard();
+        }
+      };
+      if ($("#btn-reset-preset-text")) {
+        $("#btn-reset-preset-text").onclick = () => {
+          commitChange(() => {
+            preset.overrides.headline = null;
+            preset.overrides.summary = null;
+          }, { reRenderEditors: true });
+        };
+      }
     } else {
       pb.classList.add("hidden");
     }
 
-    $("#headline-scope-badge").textContent = isCustomPreset ? `Preset: ${preset.name}` : "Base";
+    $("#headline-scope-badge").textContent = independent
+      ? `Independiente: ${preset.name}`
+      : isCustomPreset
+        ? `Preset: ${preset.name}`
+        : "Base";
     $("#inp-fullName").value = getPersonalFieldValue("fullName");
     $("#inp-headline").value = getPersonalFieldValue("headline");
     $("#inp-phone").value = getPersonalFieldValue("phone");
@@ -958,7 +1069,7 @@
 
   function renderSectionsTab() {
     const container = $("#sections-container");
-    const sections = state.master.sections || [];
+    const sections = getEditableSections();
     container.innerHTML = "";
 
     sections.forEach((sec, sIdx) => {
@@ -1029,7 +1140,7 @@
         state.dragCtx = null;
         if (fromId === secId) return;
         commitChange(() => {
-          const arr = state.master.sections || [];
+          const arr = getEditableSections();
           const from = arr.findIndex((s) => s.id === fromId);
           const to = arr.findIndex((s) => s.id === secId);
           if (from < 0 || to < 0 || from === to) return;
@@ -1062,7 +1173,7 @@
         const title = liveSec ? getSecText(liveSec, "title") : secTitle;
         if (!confirm(`¿Eliminar la sección "${title}"?`)) return;
         commitChange(() => {
-          const arr = state.master.sections || [];
+          const arr = getEditableSections();
           const idx = arr.findIndex((s) => s.id === secId);
           if (idx >= 0) arr.splice(idx, 1);
         }, { reRenderEditors: true, backupLabel: "delete_section" });
@@ -1321,7 +1432,7 @@
 
   function renderSkillsTab() {
     const container = $("#skills-container");
-    const skills = state.master.skills || [];
+    const skills = getEditableSkills();
     container.innerHTML = "";
 
     skills.forEach((sk, idx) => {
@@ -1417,21 +1528,21 @@
       };
       el.querySelector(".sk-up").onclick = () => {
         commitChange(() => {
-          const arr = state.master.skills || [];
+          const arr = getEditableSkills();
           const cur = arr.findIndex((s) => s.id === skId);
           if (cur > 0) [arr[cur - 1], arr[cur]] = [arr[cur], arr[cur - 1]];
         }, { reRenderEditors: true });
       };
       el.querySelector(".sk-dn").onclick = () => {
         commitChange(() => {
-          const arr = state.master.skills || [];
+          const arr = getEditableSkills();
           const cur = arr.findIndex((s) => s.id === skId);
           if (cur >= 0 && cur < arr.length - 1) [arr[cur + 1], arr[cur]] = [arr[cur], arr[cur + 1]];
         }, { reRenderEditors: true });
       };
       el.querySelector(".sk-del").onclick = () => {
         commitChange(() => {
-          const arr = state.master.skills || [];
+          const arr = getEditableSkills();
           const cur = arr.findIndex((s) => s.id === skId);
           if (cur >= 0) arr.splice(cur, 1);
         }, { reRenderEditors: true, backupLabel: "delete_skill" });
@@ -1453,7 +1564,7 @@
   }
 
   function renderAutoLayoutTab() {
-    const l = state.master.layout || {};
+    const l = getEditableLayout();
     $("#sel-layout-mode").value = l.mode || "auto";
     $("#sel-layout-pageTarget").value = l.pageTarget || "auto";
     $("#sel-layout-page2Style").value = l.page2Style || "auto";
@@ -1617,8 +1728,9 @@
     const gallery = $("#template-gallery");
     if (!gallery || !window.CVRenderer || !state.master) return;
     const CVR = window.CVRenderer;
-    const active = CVR.safeTemplate(state.master.layout.template);
-    const swatch = CVR.paletteSwatch(state.master.layout.palette);
+    const layout = getEditableLayout();
+    const active = CVR.safeTemplate(layout.template);
+    const swatch = CVR.paletteSwatch(layout.palette);
     gallery.innerHTML = CVR.TEMPLATES.map(
       (tpl) => `
       <button type="button" class="palette-card ${tpl.id === active ? "active" : ""}" data-template="${tpl.id}" title="Aplicar la plantilla ${escHtml(tpl.name)} al CV Visual">
@@ -1634,13 +1746,13 @@
       btn.onclick = () => {
         const id = btn.dataset.template;
         if (state.previewMode === "ats") setPreviewMode("visual");
-        if (CVR.safeTemplate(state.master.layout.template) === id) {
+        if (CVR.safeTemplate(getEditableLayout().template) === id) {
           refreshLivePreview();
           return;
         }
         commitChange(
           () => {
-            state.master.layout.template = id;
+            setEditableLayoutField("template", id);
           },
           { reRenderEditors: true }
         );
@@ -1654,7 +1766,7 @@
     const gallery = $("#ats-template-gallery");
     if (!gallery || !window.CVRenderer || !state.master) return;
     const CVR = window.CVRenderer;
-    const active = CVR.safeAtsTemplate(state.master.layout.atsTemplate);
+    const active = CVR.safeAtsTemplate(getEditableLayout().atsTemplate);
     gallery.innerHTML = CVR.ATS_TEMPLATES.map(
       (tpl) => `
       <button type="button" class="palette-card ${tpl.id === active ? "active" : ""}" data-ats-template="${tpl.id}" title="Aplicar el diseño ${escHtml(tpl.name)} al CV ATS">
@@ -1670,13 +1782,13 @@
       btn.onclick = () => {
         const id = btn.dataset.atsTemplate;
         if (state.previewMode === "visual") setPreviewMode("ats");
-        if (CVR.safeAtsTemplate(state.master.layout.atsTemplate) === id) {
+        if (CVR.safeAtsTemplate(getEditableLayout().atsTemplate) === id) {
           refreshLivePreview();
           return;
         }
         commitChange(
           () => {
-            state.master.layout.atsTemplate = id;
+            setEditableLayoutField("atsTemplate", id);
           },
           { reRenderEditors: true }
         );
@@ -1690,7 +1802,7 @@
     const gallery = $("#palette-gallery");
     if (!gallery || !window.CVRenderer || !state.master) return;
     const CVR = window.CVRenderer;
-    const active = CVR.safePalette(state.master.layout.palette);
+    const active = CVR.safePalette(getEditableLayout().palette);
     gallery.innerHTML = CVR.PALETTES.map((p) => {
       const s = CVR.paletteSwatch(p.id);
       return `
@@ -1726,12 +1838,12 @@
       btn.onclick = () => {
         const id = btn.dataset.palette;
         if (state.previewMode === "ats") setPreviewMode("visual");
-        if (CVR.safePalette(state.master.layout.palette) === id) {
+        if (CVR.safePalette(getEditableLayout().palette) === id) {
           refreshLivePreview();
           return;
         }
         commitChange(() => {
-          state.master.layout.palette = id;
+          setEditableLayoutField("palette", id);
         }, { reRenderEditors: true });
       };
     });
@@ -1746,14 +1858,14 @@
 
   function applyFontChoice(font, fieldKey = "fontFamily") {
     if (!font) return;
-    const layout = state.master.layout;
+    const layout = getEditableLayout();
     const current = window.CVRenderer.safeFont(
       fieldKey === "atsFontFamily" ? layout.atsFontFamily || layout.fontFamily : layout.fontFamily
     );
     if (current === font.id) return;
     commitChange(
       () => {
-        state.master.layout[fieldKey] = font.id;
+        setEditableLayoutField(fieldKey, font.id);
       },
       { reRenderEditors: true }
     );
@@ -1761,7 +1873,7 @@
 
   function renderSingleFontControl(cfg) {
     const CVR = window.CVRenderer;
-    const layout = state.master.layout || {};
+    const layout = getEditableLayout();
     const rawVal = cfg.fieldKey === "atsFontFamily" ? layout.atsFontFamily || layout.fontFamily : layout.fontFamily;
     const active = CVR.safeFont(rawVal);
     const picker = $(cfg.pickerSel);
@@ -1871,7 +1983,7 @@
     const el = $("#design-summary");
     if (!el || !state.master || !window.CVRenderer) return;
     const CVR = window.CVRenderer;
-    const l = state.master.layout || {};
+    const l = getEditableLayout();
     const pal = CVR.PALETTES.find((p) => p.id === CVR.safePalette(l.palette));
     const font = CVR.FONTS.find((f) => f.id === CVR.safeFont(l.fontFamily));
     const atsFont = CVR.FONTS.find((f) => f.id === CVR.safeFont(l.atsFontFamily || l.fontFamily));
@@ -1903,7 +2015,7 @@
 
   function renderProportionOptions() {
     if (!state.master) return;
-    const l = state.master.layout || {};
+    const l = getEditableLayout();
     const fs = l.fontScale || "recommended";
     const sm = ["recommended", "wide", "extra_wide"].includes(l.sideMargin) ? l.sideMargin : "recommended";
     $$("[data-font-scale]").forEach((btn) => {
@@ -3970,30 +4082,233 @@
     $("#preset-select").onchange = (e) => {
       commitChange(() => { state.master.activePresetId = e.target.value; }, { reRenderEditors: true });
     };
-    const openNewEnfoqueModal = () => {
+    const _enfoqueWizard = {
+      mode: "create", // "create" | "restructure"
+      step: 1,
+      source: "base", // "base" | "upload"
+      uploadedMaster: null,
+      questions: [],
+      restructured: null,
+    };
+
+    const setEnfoqueWizardStep = (step) => {
+      _enfoqueWizard.step = step;
+      [1, 2, 3].forEach((n) => {
+        const body = $(`#enfoque-step-${n}`);
+        const foot = $(`#enfoque-footer-${n}`);
+        if (body) body.classList.toggle("hidden", n !== step);
+        if (foot) foot.classList.toggle("hidden", n !== step);
+      });
+      $$("[data-enfoque-step-pill]").forEach((pill) => {
+        const n = Number(pill.dataset.enfoqueStepPill);
+        pill.classList.toggle("active", n === step);
+        pill.classList.toggle("done", n < step);
+      });
+    };
+
+    const syncEnfoqueSourceUi = () => {
+      const src = _enfoqueWizard.source;
+      const isUpload = src === "upload";
+      if ($("#card-enfoque-src-base")) $("#card-enfoque-src-base").classList.toggle("selected", !isUpload);
+      if ($("#card-enfoque-src-upload")) $("#card-enfoque-src-upload").classList.toggle("selected", isUpload);
+      if ($("#enfoque-upload-box")) $("#enfoque-upload-box").classList.toggle("hidden", !isUpload);
+      if ($("#enfoque-base-options")) $("#enfoque-base-options").classList.toggle("hidden", isUpload || _enfoqueWizard.mode === "restructure");
+    };
+
+    const getWizardSourceCv = () => {
+      if (_enfoqueWizard.source === "upload" && _enfoqueWizard.uploadedMaster) {
+        const um = clone(_enfoqueWizard.uploadedMaster);
+        return {
+          personal: um.personal || {},
+          sections: Array.isArray(um.sections) ? um.sections : [],
+          skills: Array.isArray(um.skills) ? um.skills : [],
+          layout: um.layout || clone(getEditableLayout()),
+        };
+      }
+      const resolved = resolveClientCv();
+      return {
+        personal: clone(resolved.personal || {}),
+        sections: clone(getEditableSections()),
+        skills: clone(getEditableSkills()),
+        layout: clone(getEditableLayout()),
+      };
+    };
+
+    const openNewEnfoqueModal = (opts) => {
+      const mode = opts && opts.mode === "restructure" ? "restructure" : "create";
+      _enfoqueWizard.mode = mode;
+      _enfoqueWizard.source = "base";
+      _enfoqueWizard.uploadedMaster = null;
+      _enfoqueWizard.questions = [];
+      _enfoqueWizard.restructured = null;
+
+      const active = getActivePreset();
       const inp = $("#inp-new-enfoque-name");
-      if (inp) inp.value = "";
+      const goal = $("#inp-new-enfoque-goal");
+      const titleEl = $("#new-enfoque-modal-title");
+      const srcField = $("#enfoque-source-field");
+      const createBtn = $("#btn-create-enfoque");
+      const fileInp = $("#inp-new-enfoque-file");
+      const fileStat = $("#new-enfoque-file-status");
+      const filePrev = $("#new-enfoque-file-preview");
+      const baseRadio = document.querySelector('input[name="enfoque-source"][value="base"]');
+      if (baseRadio) baseRadio.checked = true;
+      if (fileInp) fileInp.value = "";
+      if (fileStat) fileStat.textContent = "Ningún archivo cargado todavía.";
+      if (filePrev) {
+        filePrev.innerHTML = "";
+        filePrev.classList.add("hidden");
+      }
+      if (goal) goal.value = "";
+      if ($("#chk-new-enfoque-independent")) $("#chk-new-enfoque-independent").checked = true;
+
+      if (mode === "restructure" && active) {
+        if (titleEl) titleEl.textContent = `✨ Reestructurar "${active.name}" con SenseNova IA`;
+        if (inp) inp.value = active.name || "";
+        if (srcField) srcField.classList.add("hidden");
+        if (createBtn) createBtn.classList.add("hidden");
+      } else {
+        if (titleEl) titleEl.textContent = "🎯 Nuevo Enfoque de Currículum";
+        if (inp) inp.value = "";
+        if (srcField) srcField.classList.remove("hidden");
+        if (createBtn) createBtn.classList.remove("hidden");
+      }
+
+      setEnfoqueWizardStep(1);
+      syncEnfoqueSourceUi();
       const modal = $("#modal-new-enfoque");
       if (modal) {
         modal.classList.remove("hidden");
         if (inp) setTimeout(() => inp.focus(), 40);
       }
     };
-    $("#btn-new-preset").onclick = openNewEnfoqueModal;
-    if ($("#btn-create-enfoque")) {
-      $("#btn-create-enfoque").onclick = () => {
-        const inp = $("#inp-new-enfoque-name");
-        const name = inp ? inp.value.trim() : "";
-        if (!name) {
-          if (inp) inp.focus();
+    window.__openEnfoqueRestructureWizard = () => openNewEnfoqueModal({ mode: "restructure" });
+    $("#btn-new-preset").onclick = () => openNewEnfoqueModal({ mode: "create" });
+
+    $$('input[name="enfoque-source"]').forEach((rad) => {
+      rad.addEventListener("change", () => {
+        _enfoqueWizard.source = rad.value === "upload" ? "upload" : "base";
+        syncEnfoqueSourceUi();
+      });
+    });
+
+    if ($("#btn-new-enfoque-pick-file") && $("#inp-new-enfoque-file")) {
+      $("#btn-new-enfoque-pick-file").onclick = () => $("#inp-new-enfoque-file").click();
+      $("#inp-new-enfoque-file").onchange = async (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        const stat = $("#new-enfoque-file-status");
+        const prev = $("#new-enfoque-file-preview");
+        _enfoqueWizard.uploadedMaster = null;
+
+        if (file.name.toLowerCase().endsWith(".json")) {
+          try {
+            const raw = await file.text();
+            const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+            if (!parsed || typeof parsed !== "object" || !parsed.personal || !Array.isArray(parsed.sections)) {
+              throw new Error("El archivo JSON no tiene estructura válida de CV Studio (personal y sections).");
+            }
+            _enfoqueWizard.uploadedMaster = parsed;
+            const secCount = (parsed.sections || []).length;
+            const itemCount = (parsed.sections || []).reduce((acc, s) => acc + ((s.items || []).length), 0);
+            const skCount = (parsed.skills || []).length;
+            if (stat) stat.textContent = `Plantilla JSON "${file.name}" lista.`;
+            if (prev) {
+              prev.classList.remove("hidden");
+              prev.innerHTML = `
+                <div><strong>Titular:</strong> ${escHtml((parsed.personal && parsed.personal.headline) || "—")}</div>
+                <div><strong>Contenido:</strong> ${secCount} secciones · ${itemCount} registros · ${skCount} habilidades</div>`;
+            }
+          } catch (err) {
+            if (stat) stat.textContent = "Error al leer JSON.";
+            if (prev) {
+              prev.classList.remove("hidden");
+              prev.innerHTML = `<span class="muted-small" style="color:var(--ui-red);">${escHtml(err.message)}</span>`;
+            }
+            showToast(escHtml(err.message), true);
+          }
           return;
         }
+
+        if (stat) stat.textContent = `Analizando "${file.name}" con SenseNova...`;
+        if (prev) {
+          prev.classList.remove("hidden");
+          prev.innerHTML = `<span class="muted-small">Extrayendo texto y estructurando tu currículum para este enfoque...</span>`;
+        }
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("settings", JSON.stringify(currentAiSelection()));
+        try {
+          const res = await fetch("/api/import/document", { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "No se pudo interpretar el currículum.");
+          _enfoqueWizard.uploadedMaster = data.master;
+          const sum = data.summary || {};
+          if (stat) stat.textContent = `Listo con ${data.model || "SenseNova"} (${data.rawChars || 0} caracteres).`;
+          if (prev) {
+            prev.innerHTML = `
+              <div><strong>Nombre:</strong> ${escHtml(sum.fullName || "—")}</div>
+              <div><strong>Titular:</strong> ${escHtml(sum.headline || "—")}</div>
+              <div><strong>Contenido:</strong> ${sum.sectionsCount || 0} secciones · ${sum.itemsCount || 0} registros · ${sum.skillsCount || 0} habilidades</div>`;
+          }
+          fetchAiStatus(false);
+        } catch (err) {
+          if (stat) stat.textContent = "Error al analizar documento.";
+          if (prev) prev.innerHTML = `<span class="muted-small" style="color:var(--ui-red);">${escHtml(err.message)}</span>`;
+          showToast(escHtml(err.message), true);
+        }
+      };
+    }
+
+    const validateEnfoqueStep1 = () => {
+      const inp = $("#inp-new-enfoque-name");
+      const name = inp ? inp.value.trim() : "";
+      if (!name) {
+        if (inp) inp.focus();
+        showToast("Escribe un nombre para el enfoque.", true);
+        return null;
+      }
+      if (_enfoqueWizard.source === "upload" && !_enfoqueWizard.uploadedMaster) {
+        showToast("Selecciona primero un archivo PDF, Word (.docx) o .json válido.", true);
+        return null;
+      }
+      return name;
+    };
+
+    const buildPresetOverridesFromCv = (srcCv, { independent }) => {
+      if (!independent) {
         const active = getActivePreset();
+        return clone(active ? active.overrides : { headline: null, summary: null, layout: {} });
+      }
+      const p = srcCv.personal || {};
+      return {
+        independent: true,
+        headline: p.headline || null,
+        summary: p.summary || null,
+        personal: clone(p),
+        sections: clone(srcCv.sections || []),
+        skills: clone(srcCv.skills || []),
+        layout: clone(srcCv.layout || {}),
+        sectionOrder: null,
+        disabledSections: [],
+        disabledItems: [],
+        visualSkills: null,
+        atsSkills: null,
+      };
+    };
+
+    if ($("#btn-create-enfoque")) {
+      const submitNewEnfoque = () => {
+        const name = validateEnfoqueStep1();
+        if (!name) return;
+        const fromUpload = _enfoqueWizard.source === "upload";
+        const makeIndependent = fromUpload || Boolean($("#chk-new-enfoque-independent") && $("#chk-new-enfoque-independent").checked);
+        const srcCv = getWizardSourceCv();
         const newPreset = {
           id: `preset-${Date.now().toString(36)}`,
           name,
-          description: "Enfoque personalizado",
-          overrides: clone(active ? active.overrides : { headline: null, summary: null, layout: {} }),
+          description: fromUpload ? "Enfoque cargado desde documento" : "Enfoque personalizado",
+          overrides: buildPresetOverridesFromCv(srcCv, { independent: makeIndependent }),
         };
         commitChange(() => {
           state.master.presets.push(newPreset);
@@ -4001,7 +4316,230 @@
         }, { reRenderEditors: true });
         const modal = $("#modal-new-enfoque");
         if (modal) modal.classList.add("hidden");
+        showToast(`Enfoque <strong>${escHtml(name)}</strong> creado${makeIndependent ? " (independiente)" : ""}.`);
       };
+      $("#btn-create-enfoque").onclick = submitNewEnfoque;
+    }
+
+    if ($("#btn-new-enfoque-ai-next")) {
+      $("#btn-new-enfoque-ai-next").onclick = async () => {
+        const name = validateEnfoqueStep1();
+        if (!name) return;
+        const btn = $("#btn-new-enfoque-ai-next");
+        const qBox = $("#enfoque-ai-questions");
+        const qStat = $("#enfoque-ai-q-status");
+        const goal = ($("#inp-new-enfoque-goal") && $("#inp-new-enfoque-goal").value.trim()) || "";
+        btn.disabled = true;
+        setEnfoqueWizardStep(2);
+        if (qStat) qStat.textContent = `SenseNova está analizando tu CV para preparar preguntas sobre «${name}»...`;
+        if (qBox) qBox.innerHTML = '<div class="suggestions-empty">Generando preguntas con SenseNova IA...</div>';
+        try {
+          const data = await postJson("/api/enfoques/ai-questions", {
+            cv: getWizardSourceCv(),
+            enfoqueName: name,
+            targetGoal: goal,
+            ...currentAiSelection(),
+          });
+          _enfoqueWizard.questions = Array.isArray(data.questions) ? data.questions : [];
+          if (qStat) {
+            qStat.textContent = `Responde lo que consideres clave (${data.model || "SenseNova"} · ${data.elapsedSec || 0} s) para reestructurar tu CV hacia «${name}»:`;
+          }
+          if (qBox) {
+            qBox.innerHTML = _enfoqueWizard.questions
+              .map((q, idx) => {
+                const chips = (q.quickOptions || [])
+                  .map((opt) => `<button type="button" class="rec-chip" data-enfoque-q="${idx}" data-chip-val="${escHtml(opt)}">${escHtml(opt)}</button>`)
+                  .join("");
+                return `
+                  <div class="rec-q-card">
+                    <div class="rec-q-title">${idx + 1}. ${escHtml(q.question)}</div>
+                    ${q.why ? `<div class="rec-q-why">${escHtml(q.why)}</div>` : ""}
+                    ${chips ? `<div class="rec-chips-row">${chips}</div>` : ""}
+                    <textarea class="rec-q-input" data-enfoque-ans="${idx}" rows="2" placeholder="${escHtml(q.placeholder || "Tu respuesta...")}"></textarea>
+                  </div>`;
+              })
+              .join("");
+            qBox.querySelectorAll("[data-enfoque-q]").forEach((chip) => {
+              chip.onclick = () => {
+                const idx = chip.dataset.enfoqueQ;
+                const ta = qBox.querySelector(`[data-enfoque-ans="${idx}"]`);
+                if (!ta) return;
+                const val = chip.dataset.chipVal || "";
+                const cur = ta.value.trim();
+                ta.value = cur ? `${cur}; ${val}` : val;
+                ta.focus();
+              };
+            });
+          }
+          fetchAiStatus(false);
+        } catch (err) {
+          if (qStat) qStat.textContent = "No se pudieron generar las preguntas.";
+          if (qBox) qBox.innerHTML = `<div class="suggestions-empty" style="border-color:var(--ui-red);color:var(--ui-red);">${escHtml(err.message)}</div>`;
+          showToast(escHtml(err.message), true);
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    }
+
+    if ($("#btn-enfoque-back-1")) {
+      $("#btn-enfoque-back-1").onclick = () => setEnfoqueWizardStep(1);
+    }
+    if ($("#btn-enfoque-back-2")) {
+      $("#btn-enfoque-back-2").onclick = () => setEnfoqueWizardStep(2);
+    }
+
+    if ($("#btn-enfoque-ai-generate")) {
+      $("#btn-enfoque-ai-generate").onclick = async () => {
+        const name = ($("#inp-new-enfoque-name") && $("#inp-new-enfoque-name").value.trim()) || "Enfoque";
+        const goal = ($("#inp-new-enfoque-goal") && $("#inp-new-enfoque-goal").value.trim()) || "";
+        const answers = _enfoqueWizard.questions.map((q, idx) => {
+          const ta = document.querySelector(`[data-enfoque-ans="${idx}"]`);
+          return { question: q.question, answer: ta ? ta.value.trim() : "" };
+        });
+        const btn = $("#btn-enfoque-ai-generate");
+        const prevStat = $("#enfoque-ai-prev-status");
+        const prevBox = $("#enfoque-ai-preview");
+        const applyBtn = $("#btn-enfoque-ai-apply");
+        btn.disabled = true;
+        if (applyBtn) applyBtn.disabled = true;
+        setEnfoqueWizardStep(3);
+        if (prevStat) prevStat.textContent = `Reestructurando currículum para «${name}» con SenseNova IA...`;
+        if (prevBox) prevBox.innerHTML = '<div class="suggestions-empty">Reordenando secciones, adaptando logros y eligiendo plantilla/paleta...</div>';
+
+        try {
+          const data = await postJson("/api/enfoques/ai-restructure", {
+            cv: getWizardSourceCv(),
+            enfoqueName: name,
+            targetGoal: goal,
+            answers,
+            ...currentAiSelection(),
+          });
+          const r = data.restructured || {};
+          _enfoqueWizard.restructured = r;
+          const CVR = window.CVRenderer;
+          const lay = r.layout || {};
+          const tplObj = CVR && CVR.TEMPLATES.find((t) => t.id === lay.template);
+          const atsObj = CVR && CVR.ATS_TEMPLATES.find((t) => t.id === lay.atsTemplate);
+          const palObj = CVR && CVR.PALETTES.find((p) => p.id === lay.palette);
+          const activeSecs = (r.sections || []).filter((s) => s.enabled !== false);
+          const activeVisSkills = (r.skills || []).filter((s) => s.enabled !== false && s.showInVisual !== false).slice(0, 12);
+          const changesHtml = (r.changesSummary || []).map((c) => `<li>${escHtml(c)}</li>`).join("");
+          const secsHtml = activeSecs
+            .map((s) => {
+              const itemsOn = (s.items || []).filter((it) => it.enabled !== false).length;
+              return `<li><strong>${escHtml(s.title)}</strong> (${itemsOn} ítem(s) activos)</li>`;
+            })
+            .join("");
+
+          if (prevStat) {
+            prevStat.textContent = `Propuesta lista (${data.model || "SenseNova"} · ${data.elapsedSec || 0} s). Tu CV base y otros enfoques no se modificarán.`;
+          }
+          if (prevBox) {
+            prevBox.innerHTML = `
+              <div class="enfoque-preview-card">
+                <h4>Titular y Resumen propuestos</h4>
+                <div><strong>${escHtml((r.personal && r.personal.headline) || "—")}</strong></div>
+                <div class="muted-small" style="white-space:pre-line;">${escHtml((r.personal && r.personal.summary) || "—")}</div>
+              </div>
+              <div class="enfoque-preview-card">
+                <h4>Diseño y formato sugerido</h4>
+                <div>Visual: <strong>${escHtml(tplObj ? tplObj.name : lay.template || "auto")}</strong> · ATS: <strong>${escHtml(atsObj ? atsObj.name : lay.atsTemplate || "ats_classic")}</strong> · Paleta: <strong>${escHtml(palObj ? palObj.name : lay.palette || "steel_cyan")}</strong></div>
+                ${r.rationale ? `<div class="muted-small">${escHtml(r.rationale)}</div>` : ""}
+              </div>
+              <div class="enfoque-preview-card">
+                <h4>Estructura y cambios aplicados</h4>
+                ${changesHtml ? `<ul class="suggest-list">${changesHtml}</ul>` : ""}
+                <div class="muted-small" style="margin-top:4px;"><strong>Orden de secciones activas:</strong></div>
+                <ol class="suggest-list">${secsHtml}</ol>
+                ${activeVisSkills.length ? `<div class="kw-chips" style="margin-top:6px;">${activeVisSkills.map((sk) => `<span class="kw-chip">${escHtml(sk.name)}</span>`).join("")}</div>` : ""}
+              </div>`;
+          }
+          if (applyBtn) applyBtn.disabled = false;
+          fetchAiStatus(false);
+        } catch (err) {
+          if (prevStat) prevStat.textContent = "Error al generar la reestructuración.";
+          if (prevBox) prevBox.innerHTML = `<div class="suggestions-empty" style="border-color:var(--ui-red);color:var(--ui-red);">${escHtml(err.message)}</div>`;
+          showToast(escHtml(err.message), true);
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    }
+
+    if ($("#btn-enfoque-ai-apply")) {
+      $("#btn-enfoque-ai-apply").onclick = () => {
+        const r = _enfoqueWizard.restructured;
+        if (!r) return;
+        const name = ($("#inp-new-enfoque-name") && $("#inp-new-enfoque-name").value.trim()) || "Enfoque IA";
+        const overrides = buildPresetOverridesFromCv(r, { independent: true });
+
+        if (_enfoqueWizard.mode === "restructure") {
+          const active = getActivePreset();
+          if (!active) return;
+          commitChange(() => {
+            active.name = name;
+            active.overrides = overrides;
+          }, { reRenderEditors: true, backupLabel: "ai_restructure_enfoque" });
+          showToast(`Enfoque <strong>${escHtml(name)}</strong> reestructurado con SenseNova IA.`);
+        } else {
+          const newPreset = {
+            id: `preset-${Date.now().toString(36)}`,
+            name,
+            description: "Enfoque reestructurado con SenseNova IA",
+            overrides,
+          };
+          commitChange(() => {
+            state.master.presets.push(newPreset);
+            state.master.activePresetId = newPreset.id;
+          }, { reRenderEditors: true, backupLabel: "ai_new_enfoque" });
+          showToast(`Enfoque independiente <strong>${escHtml(name)}</strong> creado con SenseNova IA.`);
+        }
+        const modal = $("#modal-new-enfoque");
+        if (modal) modal.classList.add("hidden");
+      };
+    }
+    const openRenameEnfoqueModal = () => {
+      const active = getActivePreset();
+      if (!active) return;
+      const inp = $("#inp-rename-enfoque-name");
+      if (inp) inp.value = active.name || "";
+      const modal = $("#modal-rename-enfoque");
+      if (modal) {
+        modal.classList.remove("hidden");
+        if (inp) setTimeout(() => { inp.focus(); inp.select(); }, 40);
+      }
+    };
+    if ($("#btn-rename-preset")) {
+      $("#btn-rename-preset").onclick = openRenameEnfoqueModal;
+    }
+    if ($("#btn-save-enfoque-name")) {
+      const submitRenameEnfoque = () => {
+        const active = getActivePreset();
+        const inp = $("#inp-rename-enfoque-name");
+        const modal = $("#modal-rename-enfoque");
+        const name = inp ? inp.value.trim() : "";
+        if (!active || !name) {
+          if (inp) inp.focus();
+          return;
+        }
+        if (name !== active.name) {
+          commitChange(() => {
+            active.name = name;
+          }, { reRenderEditors: true });
+          showToast(`Enfoque renombrado a <strong>${escHtml(name)}</strong>.`);
+        }
+        if (modal) modal.classList.add("hidden");
+      };
+      $("#btn-save-enfoque-name").onclick = submitRenameEnfoque;
+      if ($("#inp-rename-enfoque-name")) {
+        $("#inp-rename-enfoque-name").addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            submitRenameEnfoque();
+          }
+        });
+      }
     }
     $("#btn-del-preset").onclick = () => {
       const active = getActivePreset();
@@ -4137,7 +4675,7 @@
       const newItemId = uid("item");
       state.pendingFocusTarget = { secId: newSecId, itemId: newItemId };
       commitChange(() => {
-        state.master.sections.push({
+        getEditableSections().push({
           id: newSecId,
           type,
           title: cfg.title,
@@ -4163,7 +4701,7 @@
 
     $("#btn-add-skill").onclick = () => {
       commitChange(() => {
-        state.master.skills.push({
+        getEditableSkills().push({
           id: uid("sk"),
           name: "Nueva Habilidad",
           atsName: "Nueva Habilidad",
@@ -4191,11 +4729,11 @@
       $(sel).onchange = (e) => {
         let v = e.target.value;
         if (key === "educationColumns" && v !== "auto") v = Number(v);
-        commitChange(() => { state.master.layout[key] = v; });
+        commitChange(() => { setEditableLayoutField(key, v); });
       };
     });
-    $("#chk-layout-migration").onchange = (e) => commitChange(() => { state.master.layout.allowZoneMigration = e.target.checked; });
-    $("#chk-layout-openAfter").onchange = (e) => commitChange(() => { state.master.layout.openAfterExport = e.target.checked; });
+    $("#chk-layout-migration").onchange = (e) => commitChange(() => { setEditableLayoutField("allowZoneMigration", e.target.checked); });
+    $("#chk-layout-openAfter").onchange = (e) => commitChange(() => { setEditableLayoutField("openAfterExport", e.target.checked); });
 
     // Tema claro / oscuro
     $("#btn-theme").onclick = cycleTheme;
@@ -4519,13 +5057,13 @@
 
     $$("[data-font-scale]").forEach((btn) => {
       btn.onclick = () => {
-        commitChange(() => { state.master.layout.fontScale = btn.dataset.fontScale; }, { reRenderEditors: true });
+        commitChange(() => { setEditableLayoutField("fontScale", btn.dataset.fontScale); }, { reRenderEditors: true });
       };
     });
     $$("[data-side-margin], [data-nav-margin]").forEach((btn) => {
       btn.onclick = () => {
         const val = btn.dataset.sideMargin || btn.dataset.navMargin;
-        commitChange(() => { state.master.layout.sideMargin = val; }, { reRenderEditors: true });
+        commitChange(() => { setEditableLayoutField("sideMargin", val); }, { reRenderEditors: true });
       };
     });
 
@@ -4663,7 +5201,7 @@
           master: state.master,
           presetId: state.master.activePresetId,
           lang: state.master.activeLanguage,
-          openFiles: state.master.layout.openAfterExport !== false,
+          openFiles: getEditableLayout().openAfterExport !== false,
         }),
       });
       const data = await res.json();

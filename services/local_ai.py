@@ -4,6 +4,7 @@ traducción ES→EN, sugerencias y construcción de CV desde PDF/Word.
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import hashlib
 import io
@@ -1659,4 +1660,458 @@ def parse_cv_from_text(raw_text: str, settings: Any) -> dict[str, Any]:
         "master": master,
         "model": resolve_model(cfg, discover(cfg)),
         "elapsedSec": round(time.time() - started, 1),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Reestructuración guiada de CV por Enfoque con SenseNova
+# ---------------------------------------------------------------------------
+_ENFOQUE_QUESTIONS_SYSTEM = """Eres un asesor experto en currículums y posicionamiento profesional.
+El usuario quiere crear un nuevo Enfoque de CV y necesita responder entre 3 y 5 preguntas concretas para que puedas reestructurar su currículum actual hacia ese enfoque.
+Reglas:
+- Devuelve EXCLUSIVAMENTE JSON válido (sin markdown ni texto fuera del JSON).
+- Formula entre 3 y 5 preguntas breves, específicas al perfil del candidato y al enfoque solicitado.
+- Incluye 2-3 'quickOptions' (respuestas rápidas clickeables) por pregunta cuando ayuden a responder rápido.
+- NO hagas preguntas redundantes cuya respuesta ya esté obvia o sea innecesaria."""
+
+_ENFOQUE_RESTRUCTURE_SYSTEM = """Eres un arquitecto senior de currículums ATS y diseño editorial en español.
+Tu tarea es reestructurar el currículum entregado para crear un enfoque independiente altamente efectivo, usando las respuestas del usuario.
+Reglas estrictas de veracidad:
+1. PROHIBIDO inventar empleos, empresas, fechas, títulos académicos, certificaciones o herramientas que no existan en el CV base o en las respuestas explícitas del usuario.
+2. Puedes reordenar secciones, priorizar o desactivar (`enabled: false`) ítems/habilidades poco relevantes para este enfoque, y reescribir el titular, resumen y viñetas (`bullets`) de experiencias/proyectos para destacar los logros reales más pertinentes al enfoque deseado.
+3. Mantén los `id` originales de secciones, ítems y habilidades siempre que correspondan al mismo elemento.
+4. Devuelve EXCLUSIVAMENTE JSON válido (sin markdown ni comentarios)."""
+
+
+def _fallback_enfoque_questions(enfoque_name: str, target_goal: str) -> list[dict[str, Any]]:
+    label = enfoque_name or "este nuevo enfoque"
+    return [
+        {
+            "id": "q-role",
+            "question": f"¿Qué cargo o tipo de vacante específica buscas con el enfoque «{label}»?",
+            "why": "Permite redactar un titular y resumen alineados al puesto objetivo.",
+            "placeholder": target_goal or "Ej. Jefe de Oficina Técnica, Ingeniero de Procesos, Proyectista CAD...",
+            "quickOptions": ["Cargo técnico especialista", "Jefatura / Coordinación", "Consultoría / Freelance"],
+        },
+        {
+            "id": "q-priority",
+            "question": "¿Qué experiencias, proyectos o logros reales tuyos deben ir arriba del todo?",
+            "why": "Define el orden de secciones y qué viñetas destacar al inicio.",
+            "placeholder": "Ej. Estandarización DFM, automatización con SolidCraft, liderazgo de planta...",
+            "quickOptions": ["Proyectos e innovación", "Experiencia industrial directa", "Logros cuantificables y costos"],
+        },
+        {
+            "id": "q-skills",
+            "question": "¿Qué herramientas o competencias clave quieres priorizar y cuáles prefieres ocultar?",
+            "why": "Ajusta las habilidades visibles tanto en el CV Visual como en el ATS.",
+            "placeholder": "Ej. Priorizar SolidWorks, AutoCAD, DFM; minimizar desarrollo web...",
+            "quickOptions": ["Solo software CAD e industrial", "Automatización, código y datos", "Equilibrio gestión + técnica"],
+        },
+        {
+            "id": "q-style",
+            "question": "¿Qué tono y estilo visual calza mejor con las empresas a las que postularás?",
+            "why": "Guía la selección automática de plantilla visual, paleta y plantilla ATS.",
+            "placeholder": "Ej. Sobrio ejecutivo, moderno técnico, compacto orientado a ATS...",
+            "quickOptions": ["Ejecutivo y sobrio", "Moderno técnico / ingeniería", "Minimalista 1 página ATS"],
+        },
+    ]
+
+
+def _normalize_enfoque_questions(parsed: Any, enfoque_name: str, target_goal: str) -> list[dict[str, Any]]:
+    raw = parsed.get("questions") if isinstance(parsed, dict) else None
+    out: list[dict[str, Any]] = []
+    if isinstance(raw, list):
+        for idx, q in enumerate(raw[:5]):
+            if not isinstance(q, dict):
+                continue
+            text = str(q.get("question") or "").strip()[:260]
+            if not text:
+                continue
+            opts_raw = q.get("quickOptions") if isinstance(q.get("quickOptions"), list) else []
+            opts = [str(o).strip()[:65] for o in opts_raw[:4] if str(o).strip()]
+            out.append({
+                "id": str(q.get("id") or f"q-{idx+1}").strip()[:40],
+                "question": text,
+                "why": str(q.get("why") or "").strip()[:200],
+                "placeholder": str(q.get("placeholder") or "Escribe tu respuesta aquí...").strip()[:180],
+                "quickOptions": opts,
+            })
+    if len(out) < 3:
+        return _fallback_enfoque_questions(enfoque_name, target_goal)
+    return out
+
+
+def generate_enfoque_questions(
+    cv: dict[str, Any],
+    enfoque_name: str,
+    target_goal: str,
+    settings: Any,
+) -> dict[str, Any]:
+    """Genera 3-5 preguntas con SenseNova para guiar la reestructuración de un nuevo enfoque."""
+    cfg = normalize_settings(settings)
+    clean_name = str(enfoque_name or "").strip()[:120] or "Nuevo Enfoque"
+    clean_goal = str(target_goal or "").strip()[:800]
+    context = _cv_context_for_ai(cv, max_chars=3800)
+
+    user_prompt = (
+        f"NOMBRE DEL NUEVO ENFOQUE: {clean_name}\n"
+        + (f"OBJETIVO / DESCRIPCIÓN DADA POR EL USUARIO: {clean_goal}\n" if clean_goal else "")
+        + "\nDevuelve JSON con este esquema exacto:\n"
+        "{\n"
+        '  "questions": [\n'
+        "    {\n"
+        '      "id": "q1",\n'
+        '      "question": "Pregunta clara y directa en español",\n'
+        '      "why": "Breve motivo (1 línea)",\n'
+        '      "placeholder": "Ejemplo breve de respuesta",\n'
+        '      "quickOptions": ["Opción 1", "Opción 2", "Opción 3"]\n'
+        "    }\n"
+        "  ]\n"
+        "}\n\n"
+        f"CURRÍCULUM ACTUAL:\n{context}"
+    )
+    started = time.time()
+    parsed = chat_json(cfg, _ENFOQUE_QUESTIONS_SYSTEM, user_prompt, max_tokens=1100, retries=1)
+    questions = _normalize_enfoque_questions(parsed, clean_name, clean_goal)
+    status = discover(cfg)
+    return {
+        "ok": True,
+        "model": resolve_model(cfg, status),
+        "elapsedSec": round(time.time() - started, 1),
+        "questions": questions,
+    }
+
+
+def _compact_cv_for_restructure(cv: dict[str, Any]) -> str:
+    payload = {
+        "personal": {
+            "fullName": (cv.get("personal") or {}).get("fullName", ""),
+            "headline": (cv.get("personal") or {}).get("headline", ""),
+            "summary": (cv.get("personal") or {}).get("summary", ""),
+        },
+        "layout": {
+            "template": (cv.get("layout") or {}).get("template", "auto"),
+            "atsTemplate": (cv.get("layout") or {}).get("atsTemplate", "ats_classic"),
+            "palette": (cv.get("layout") or {}).get("palette", "steel_cyan"),
+        },
+        "sections": [
+            {
+                "id": s.get("id"),
+                "type": s.get("type"),
+                "title": s.get("title"),
+                "atsTitle": s.get("atsTitle"),
+                "enabled": s.get("enabled", True),
+                "zoneAffinity": s.get("zoneAffinity", "main"),
+                "items": [
+                    {
+                        "id": it.get("id"),
+                        "enabled": it.get("enabled", True),
+                        "title": it.get("title", ""),
+                        "subtitle": it.get("subtitle", ""),
+                        "dates": it.get("dates", ""),
+                        "location": it.get("location", ""),
+                        "bullets": (it.get("bullets") or [])[:8],
+                    }
+                    for it in (s.get("items") or [])[:14]
+                ],
+            }
+            for s in (cv.get("sections") or [])[:10]
+        ],
+        "skills": [
+            {
+                "id": sk.get("id"),
+                "name": sk.get("name", ""),
+                "category": sk.get("category", ""),
+                "group": sk.get("group", "technical"),
+                "enabled": sk.get("enabled", True),
+                "showInVisual": sk.get("showInVisual", True),
+                "showInAts": sk.get("showInAts", True),
+            }
+            for sk in (cv.get("skills") or [])[:45]
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False)[:11000]
+
+
+def _normalize_restructured_cv(
+    parsed: Any,
+    base_cv: dict[str, Any],
+    enfoque_name: str,
+) -> dict[str, Any]:
+    from services import storage as storage_mod
+
+    if not isinstance(parsed, dict):
+        raise LocalAIError("SenseNova no devolvió un JSON estructurado válido.")
+
+    base_personal = copy.deepcopy(base_cv.get("personal") or {})
+    new_headline = str(parsed.get("headline") or "").strip()[:220]
+    new_summary = str(parsed.get("summary") or "").strip()[:1600]
+    if new_headline:
+        base_personal["headline"] = new_headline
+    if new_summary:
+        base_personal["summary"] = new_summary
+
+    # Map original sections and items by ID to preserve non-edited metadata (url, tags, etc.)
+    orig_sections = copy.deepcopy(base_cv.get("sections") or [])
+    orig_sec_by_id = {str(s.get("id")): s for s in orig_sections if s.get("id")}
+    orig_item_by_id: dict[str, dict[str, Any]] = {}
+    for s in orig_sections:
+        for it in s.get("items") or []:
+            if it.get("id"):
+                orig_item_by_id[str(it["id"])] = it
+
+    norm_sections: list[dict[str, Any]] = []
+    seen_sec_ids: set[str] = set()
+    raw_sections = parsed.get("sections") if isinstance(parsed.get("sections"), list) else []
+    for s_idx, sec in enumerate(raw_sections):
+        if not isinstance(sec, dict):
+            continue
+        sid = str(sec.get("id") or f"sec-ai-{s_idx+1}").strip()
+        orig_sec = orig_sec_by_id.get(sid) or {}
+        seen_sec_ids.add(sid)
+        title = str(sec.get("title") or orig_sec.get("title") or "Sección").strip()[:120]
+        ats_title = str(sec.get("atsTitle") or title).strip()[:120]
+        zone = str(sec.get("zoneAffinity") or orig_sec.get("zoneAffinity") or "main").strip()
+        if zone not in ("main", "flexible", "sidebar"):
+            zone = "main"
+
+        norm_items: list[dict[str, Any]] = []
+        seen_item_ids: set[str] = set()
+        for i_idx, it in enumerate(sec.get("items") or []):
+            if not isinstance(it, dict):
+                continue
+            iid = str(it.get("id") or f"{sid}-item-{i_idx+1}").strip()
+            orig_it = orig_item_by_id.get(iid) or {}
+            seen_item_ids.add(iid)
+            bullets_raw = it.get("bullets")
+            if isinstance(bullets_raw, list):
+                bullets = [str(b).strip()[:360] for b in bullets_raw if str(b).strip()][:10]
+            else:
+                bullets = list(orig_it.get("bullets") or [])
+            item_title = str(it.get("title") or orig_it.get("title") or "").strip()[:180]
+            if not item_title:
+                continue
+            norm_items.append({
+                "id": iid,
+                "enabled": it.get("enabled") is not False,
+                "title": item_title,
+                "subtitle": str(it.get("subtitle") if it.get("subtitle") is not None else orig_it.get("subtitle") or "").strip()[:180],
+                "dates": str(orig_it.get("dates") or it.get("dates") or "").strip()[:90],
+                "location": str(orig_it.get("location") or it.get("location") or "").strip()[:90],
+                "url": str(orig_it.get("url") or it.get("url") or "").strip()[:240],
+                "tags": list(orig_it.get("tags") or []),
+                "bullets": bullets,
+            })
+
+        # Keep any original items omitted by AI as disabled so user never loses history in the editor
+        for orig_it in orig_sec.get("items") or []:
+            oid = str(orig_it.get("id") or "")
+            if oid and oid not in seen_item_ids:
+                kept = copy.deepcopy(orig_it)
+                kept["enabled"] = False
+                norm_items.append(kept)
+
+        if not norm_items:
+            continue
+        norm_sections.append({
+            "id": sid,
+            "type": str(orig_sec.get("type") or sec.get("type") or "custom").strip(),
+            "title": title,
+            "atsTitle": ats_title,
+            "enabled": sec.get("enabled") is not False,
+            "zoneAffinity": zone,
+            "items": norm_items,
+        })
+
+    # Keep omitted original sections as disabled so the enfoque remains editable
+    for orig_sec in orig_sections:
+        osid = str(orig_sec.get("id") or "")
+        if osid and osid not in seen_sec_ids:
+            kept_sec = copy.deepcopy(orig_sec)
+            kept_sec["enabled"] = False
+            norm_sections.append(kept_sec)
+
+    if not norm_sections:
+        norm_sections = orig_sections
+
+    # Map skills preserving base metadata
+    orig_skills = copy.deepcopy(base_cv.get("skills") or [])
+    orig_sk_by_id = {str(sk.get("id")): sk for sk in orig_skills if sk.get("id")}
+    orig_sk_by_name = {str(sk.get("name") or "").strip().lower(): sk for sk in orig_skills if sk.get("name")}
+    norm_skills: list[dict[str, Any]] = []
+    seen_sk_ids: set[str] = set()
+    raw_skills = parsed.get("skills") if isinstance(parsed.get("skills"), list) else []
+    for idx, sk in enumerate(raw_skills):
+        if not isinstance(sk, dict):
+            continue
+        sk_id = str(sk.get("id") or "").strip()
+        sk_name = str(sk.get("name") or "").strip()
+        orig_sk = orig_sk_by_id.get(sk_id) or orig_sk_by_name.get(sk_name.lower())
+        if orig_sk:
+            merged = copy.deepcopy(orig_sk)
+            sid_final = str(merged.get("id"))
+            if sid_final in seen_sk_ids:
+                continue
+            seen_sk_ids.add(sid_final)
+            if sk_name:
+                merged["name"] = sk_name[:80]
+            if sk.get("category"):
+                merged["category"] = str(sk["category"]).strip()[:60]
+            merged["enabled"] = sk.get("enabled") is not False
+            merged["showInVisual"] = sk.get("showInVisual") is not False
+            merged["showInAts"] = sk.get("showInAts") is not False
+            norm_skills.append(merged)
+        elif sk_name:
+            sid_final = sk_id or f"sk-ai-{idx+1}"
+            if sid_final in seen_sk_ids:
+                continue
+            seen_sk_ids.add(sid_final)
+            grp = str(sk.get("group") or "technical").strip().lower()
+            if grp not in ("technical", "soft", "language"):
+                grp = "technical"
+            norm_skills.append({
+                "id": sid_final,
+                "name": sk_name[:80],
+                "atsName": sk_name[:80],
+                "category": str(sk.get("category") or "Competencias").strip()[:60],
+                "group": grp,
+                "level": 80,
+                "levelLabel": "Avanzado",
+                "enabled": sk.get("enabled") is not False,
+                "showInVisual": sk.get("showInVisual") is not False,
+                "showInAts": sk.get("showInAts") is not False,
+            })
+
+    for orig_sk in orig_skills:
+        oskid = str(orig_sk.get("id") or "")
+        if oskid and oskid not in seen_sk_ids:
+            kept_sk = copy.deepcopy(orig_sk)
+            kept_sk["showInVisual"] = False
+            kept_sk["showInAts"] = False
+            norm_skills.append(kept_sk)
+
+    if not norm_skills:
+        norm_skills = orig_skills
+
+    # Layout suggestions
+    base_layout = copy.deepcopy(base_cv.get("layout") or {})
+    raw_layout = parsed.get("layout") if isinstance(parsed.get("layout"), dict) else {}
+    rec_tpl = str(raw_layout.get("template") or "").strip()
+    rec_ats = str(raw_layout.get("atsTemplate") or "").strip()
+    rec_pal = str(raw_layout.get("palette") or "").strip()
+    rec_scale = str(raw_layout.get("fontScale") or "").strip()
+    if rec_tpl in storage_mod.TEMPLATE_IDS:
+        base_layout["template"] = rec_tpl
+    if rec_ats in storage_mod.ATS_TEMPLATE_IDS:
+        base_layout["atsTemplate"] = rec_ats
+    if rec_pal in storage_mod.PALETTE_IDS:
+        base_layout["palette"] = rec_pal
+    if rec_scale in storage_mod.FONT_SCALE_IDS:
+        base_layout["fontScale"] = rec_scale
+
+    changes_raw = parsed.get("changesSummary") if isinstance(parsed.get("changesSummary"), list) else []
+    changes = [str(c).strip()[:220] for c in changes_raw[:6] if str(c).strip()]
+    rationale = str(parsed.get("rationale") or "").strip()[:500]
+    if not changes:
+        changes = [f"Titular, resumen, prioridades y diseño adaptados para «{enfoque_name}»."]
+
+    return {
+        "personal": base_personal,
+        "sections": norm_sections,
+        "skills": norm_skills,
+        "layout": base_layout,
+        "rationale": rationale,
+        "changesSummary": changes,
+    }
+
+
+def restructure_cv_for_enfoque(
+    cv: dict[str, Any],
+    enfoque_name: str,
+    target_goal: str,
+    answers: list[dict[str, Any]],
+    settings: Any,
+) -> dict[str, Any]:
+    """Reestructura el CV (titular, resumen, secciones, viñetas, habilidades y diseño) para un enfoque."""
+    from services import storage as storage_mod
+
+    cfg = normalize_settings(settings)
+    clean_name = str(enfoque_name or "").strip()[:120] or "Nuevo Enfoque"
+    clean_goal = str(target_goal or "").strip()[:800]
+
+    answer_lines: list[str] = []
+    for row in answers or []:
+        if not isinstance(row, dict):
+            continue
+        q = str(row.get("question") or "").strip()[:260]
+        a = str(row.get("answer") or "").strip()[:700]
+        if q and a:
+            answer_lines.append(f"- {q}\n  Respuesta: {a}")
+    answers_block = "\n".join(answer_lines) if answer_lines else "Sin respuestas adicionales; optimiza según el nombre del enfoque."
+
+    valid_templates = ", ".join(storage_mod.TEMPLATE_IDS)
+    valid_ats = ", ".join(storage_mod.ATS_TEMPLATE_IDS)
+    valid_palettes = ", ".join(storage_mod.PALETTE_IDS)
+
+    user_prompt = (
+        f"ENFOQUE OBJETIVO: {clean_name}\n"
+        + (f"CONTEXTO / META: {clean_goal}\n" if clean_goal else "")
+        + f"\nRESPUESTAS DEL USUARIO:\n{answers_block}\n\n"
+        "Opciones válidas de diseño:\n"
+        f"- template: {valid_templates}\n"
+        f"- atsTemplate: {valid_ats}\n"
+        f"- palette: {valid_palettes}\n"
+        "- fontScale: compact, recommended, large\n\n"
+        "Devuelve JSON con este esquema exacto:\n"
+        "{\n"
+        '  "headline": "Nuevo titular enfocado",\n'
+        '  "summary": "Nuevo resumen profesional enfocado (3-5 líneas)",\n'
+        '  "layout": {\n'
+        '    "template": "id_valido",\n'
+        '    "atsTemplate": "id_valido",\n'
+        '    "palette": "id_valido",\n'
+        '    "fontScale": "recommended"\n'
+        "  },\n"
+        '  "rationale": "Explicación breve de por qué elegiste esta estructura y diseño",\n'
+        '  "changesSummary": ["Cambio clave 1", "Cambio clave 2", "Cambio clave 3"],\n'
+        '  "sections": [\n'
+        "    {\n"
+        '      "id": "mismo_id_original",\n'
+        '      "title": "Título sección",\n'
+        '      "atsTitle": "Título ATS",\n'
+        '      "enabled": true,\n'
+        '      "zoneAffinity": "main",\n'
+        '      "items": [\n'
+        "        {\n"
+        '          "id": "mismo_id_original",\n'
+        '          "enabled": true,\n'
+        '          "title": "Cargo o título",\n'
+        '          "subtitle": "Empresa / Institución",\n'
+        '          "bullets": ["viñeta real adaptada al enfoque"]\n'
+        "        }\n"
+        "      ]\n"
+        "    }\n"
+        "  ],\n"
+        '  "skills": [\n'
+        "    {\n"
+        '      "id": "mismo_id_original",\n'
+        '      "name": "Habilidad",\n'
+        '      "category": "Categoría",\n'
+        '      "enabled": true,\n'
+        '      "showInVisual": true,\n'
+        '      "showInAts": true\n'
+        "    }\n"
+        "  ]\n"
+        "}\n\n"
+        f"CV BASE ACTUAL (JSON):\n{_compact_cv_for_restructure(cv)}"
+    )
+    started = time.time()
+    parsed = chat_json(cfg, _ENFOQUE_RESTRUCTURE_SYSTEM, user_prompt, max_tokens=5500, retries=1)
+    restructured = _normalize_restructured_cv(parsed, cv, clean_name)
+    status = discover(cfg)
+    return {
+        "ok": True,
+        "model": resolve_model(cfg, status),
+        "elapsedSec": round(time.time() - started, 1),
+        "restructured": restructured,
     }

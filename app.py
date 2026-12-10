@@ -59,9 +59,11 @@ from services.local_ai import (
     clear_model_cache,
     discover as discover_local_ai,
     extract_text_from_document,
+    generate_enfoque_questions,
     get_access_tier_status,
     normalize_settings as normalize_ai_settings,
     parse_cv_from_text,
+    restructure_cv_for_enfoque,
     suggest as suggest_with_local_ai,
     test_connection as test_local_ai,
     translate_chunk,
@@ -565,6 +567,51 @@ def api_ai_recommendation_generate():
         return jsonify({"error": str(exc)}), 502
     except Exception as exc:
         return jsonify({"error": f"Error inesperado al generar la carta: {exc}"}), 500
+
+
+def _source_cv_for_enfoque(body: dict) -> dict:
+    explicit_cv = body.get("cv")
+    if isinstance(explicit_cv, dict) and isinstance(explicit_cv.get("personal"), dict) and isinstance(explicit_cv.get("sections"), list):
+        return explicit_cv
+    master = _master_from_body(body)
+    preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
+    lang = body.get("lang") or master.get("activeLanguage") or "es"
+    return resolve_cv(master, preset_id=preset_id, lang=lang)
+
+
+@app.post("/api/enfoques/ai-questions")
+def api_enfoque_ai_questions():
+    body = request.get_json(silent=True) or {}
+    enfoque_name = str(body.get("enfoqueName") or "").strip()
+    if not enfoque_name:
+        return jsonify({"error": "Debes indicar el nombre del enfoque."}), 400
+    cv_source = _source_cv_for_enfoque(body)
+    settings = _ai_settings_from_body(body)
+    target_goal = str(body.get("targetGoal") or "")
+    try:
+        return jsonify(generate_enfoque_questions(cv_source, enfoque_name, target_goal, settings))
+    except LocalAIError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": f"Error al generar preguntas del enfoque: {exc}"}), 500
+
+
+@app.post("/api/enfoques/ai-restructure")
+def api_enfoque_ai_restructure():
+    body = request.get_json(silent=True) or {}
+    enfoque_name = str(body.get("enfoqueName") or "").strip()
+    if not enfoque_name:
+        return jsonify({"error": "Debes indicar el nombre del enfoque."}), 400
+    cv_source = _source_cv_for_enfoque(body)
+    settings = _ai_settings_from_body(body)
+    target_goal = str(body.get("targetGoal") or "")
+    answers = body.get("answers") if isinstance(body.get("answers"), list) else []
+    try:
+        return jsonify(restructure_cv_for_enfoque(cv_source, enfoque_name, target_goal, answers, settings))
+    except LocalAIError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": f"Error al reestructurar el CV para el enfoque: {exc}"}), 500
 
 
 @app.get("/print/recommendation")

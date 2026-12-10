@@ -1577,4 +1577,190 @@ def test_job_search_term_expansion_and_new_portals(monkeypatch):
     assert ep_items[0]["portal"] == "Empleos Públicos"
 
 
+def test_independent_preset_resolve_and_validation():
+    base_master = copy.deepcopy(storage.load_master_data())
+    custom_sections = [
+        {
+            "id": "sec-custom-ind",
+            "type": "experience",
+            "title": "Experiencia Minería",
+            "atsTitle": "Experiencia Minería",
+            "enabled": True,
+            "zoneAffinity": "main",
+            "items": [
+                {
+                    "id": "item-ind-1",
+                    "enabled": True,
+                    "title": "Jefe de Oficina Técnica",
+                    "subtitle": "Empresa Minera Demo",
+                    "dates": "2023 – 2026",
+                    "location": "Santiago",
+                    "url": "",
+                    "tags": [],
+                    "bullets": ["Optimización de planos y DFM."],
+                }
+            ],
+        }
+    ]
+    custom_skills = [
+        {
+            "id": "sk-ind-1",
+            "name": "SolidWorks PDM",
+            "atsName": "SolidWorks PDM",
+            "category": "CAD",
+            "group": "technical",
+            "level": 90,
+            "levelLabel": "Avanzado",
+            "enabled": True,
+            "showInVisual": True,
+            "showInAts": True,
+        }
+    ]
+    base_master["presets"].append(
+        {
+            "id": "preset-ind",
+            "name": "Enfoque Independiente Minería",
+            "description": "Prueba independiente",
+            "overrides": {
+                "independent": True,
+                "personal": {"headline": "Titular Minería Independiente"},
+                "headline": "Titular Minería Independiente",
+                "summary": "Resumen propio del enfoque independiente.",
+                "sections": custom_sections,
+                "skills": custom_skills,
+                "layout": {"template": "banner", "palette": "cobalt_gold"},
+            },
+        }
+    )
+
+    assert storage.validate_master_structure(base_master) == []
+
+    resolved_ind = storage.resolve_cv(base_master, preset_id="preset-ind", lang="es")
+    assert resolved_ind["personal"]["headline"] == "Titular Minería Independiente"
+    assert [s["id"] for s in resolved_ind["sections"]] == ["sec-custom-ind"]
+    assert [sk["id"] for sk in resolved_ind["skills"]] == ["sk-ind-1"]
+    assert resolved_ind["layout"]["template"] == "banner"
+    assert resolved_ind["layout"]["palette"] == "cobalt_gold"
+
+    # Base preset remains untouched
+    resolved_base = storage.resolve_cv(base_master, preset_id="preset-integral", lang="es")
+    assert resolved_base["personal"]["headline"] != "Titular Minería Independiente"
+    assert all(s["id"] != "sec-custom-ind" for s in resolved_base["sections"])
+
+    # Invalid independent overrides are caught by validator
+    bad = copy.deepcopy(base_master)
+    bad["presets"][-1]["overrides"]["sections"] = "no-es-lista"
+    assert storage.validate_master_structure(bad)
+
+
+def test_enfoque_ai_questions_and_restructure(monkeypatch):
+    monkeypatch.setattr(local_ai, "discover", lambda cfg: {"providers": []})
+    monkeypatch.setattr(local_ai, "resolve_model", lambda cfg, status: "sensenova-test")
+
+    def _fake_chat_questions(cfg, sys_prompt, user_prompt, **kwargs):
+        return {
+            "questions": [
+                {
+                    "id": "q1",
+                    "question": "¿Cuál es tu cargo objetivo principal?",
+                    "why": "Ajusta titular",
+                    "placeholder": "Jefe de Ingeniería",
+                    "quickOptions": ["Jefe Técnico", "Especialista CAD"],
+                },
+                {
+                    "id": "q2",
+                    "question": "¿Qué logros destacar primero?",
+                    "why": "Orden de viñetas",
+                    "placeholder": "Reducción de mermas",
+                    "quickOptions": ["Costos", "Automatización"],
+                },
+                {
+                    "id": "q3",
+                    "question": "¿Prefieres diseño sobrio o moderno?",
+                    "why": "Plantilla",
+                    "placeholder": "Sobrio",
+                    "quickOptions": ["Sobrio", "Moderno"],
+                },
+            ]
+        }
+
+    monkeypatch.setattr(local_ai, "chat_json", _fake_chat_questions)
+    base_cv = storage.resolve_cv(copy.deepcopy(storage.load_master_data()), preset_id="preset-integral", lang="es")
+    q_res = local_ai.generate_enfoque_questions(base_cv, "Gerencia Ingeniería", "", {})
+    assert q_res["ok"] is True
+    assert len(q_res["questions"]) == 3
+    assert q_res["questions"][0]["id"] == "q1"
+
+    first_sec = base_cv["sections"][0]
+    first_item = first_sec["items"][0]
+    first_skill = base_cv["skills"][0]
+
+    def _fake_chat_restructure(cfg, sys_prompt, user_prompt, **kwargs):
+        return {
+            "headline": "Jefe de Oficina Técnica & Automatización CAD",
+            "summary": "Liderazgo técnico orientado a manufactura eficiente.",
+            "layout": {
+                "template": "split_executive",
+                "atsTemplate": "ats_modern",
+                "palette": "cobalt_gold",
+                "fontScale": "compact",
+            },
+            "rationale": "Formato ejecutivo limpio.",
+            "changesSummary": ["Titular reenfocado", "Diseño ejecutivo"],
+            "sections": [
+                {
+                    "id": first_sec["id"],
+                    "title": first_sec["title"],
+                    "atsTitle": first_sec["atsTitle"],
+                    "enabled": True,
+                    "zoneAffinity": "main",
+                    "items": [
+                        {
+                            "id": first_item["id"],
+                            "enabled": True,
+                            "title": first_item["title"],
+                            "subtitle": first_item["subtitle"],
+                            "bullets": ["Lideró estandarización CAD reduciendo reprocesos."],
+                        }
+                    ],
+                }
+            ],
+            "skills": [
+                {
+                    "id": first_skill["id"],
+                    "name": first_skill["name"],
+                    "category": first_skill["category"],
+                    "enabled": True,
+                    "showInVisual": True,
+                    "showInAts": True,
+                }
+            ],
+        }
+
+    monkeypatch.setattr(local_ai, "chat_json", _fake_chat_restructure)
+    r_res = local_ai.restructure_cv_for_enfoque(
+        base_cv,
+        "Gerencia Ingeniería",
+        "Liderar oficina técnica",
+        [{"question": "¿Cargo?", "answer": "Jefe de Oficina Técnica"}],
+        {},
+    )
+    assert r_res["ok"] is True
+    rest = r_res["restructured"]
+    assert rest["personal"]["headline"] == "Jefe de Oficina Técnica & Automatización CAD"
+    assert rest["layout"]["template"] == "split_executive"
+    assert rest["layout"]["palette"] == "cobalt_gold"
+    # Preserved original dates on matched item
+    assert rest["sections"][0]["items"][0]["dates"] == first_item["dates"]
+    assert rest["sections"][0]["items"][0]["bullets"] == ["Lideró estandarización CAD reduciendo reprocesos."]
+
+    # Flask route validation + execution
+    client = app_mod.app.test_client()
+    bad_resp = client.post("/api/enfoques/ai-questions", json={"enfoqueName": ""})
+    assert bad_resp.status_code == 400
+    ok_resp = client.post("/api/enfoques/ai-restructure", json={"enfoqueName": "Gerencia", "cv": base_cv})
+    assert ok_resp.status_code == 200
+    assert ok_resp.get_json()["restructured"]["layout"]["atsTemplate"] == "ats_modern"
+
+
 

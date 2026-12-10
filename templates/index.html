@@ -60,6 +60,7 @@
         <div class="control-pill">
           <label for="preset-select">Enfoque</label>
           <select id="preset-select" title="Enfoque o perfil de postulación activo"></select>
+          <button id="btn-rename-preset" class="icon-btn" title="Renombrar el enfoque activo" aria-label="Renombrar enfoque activo">✎</button>
           <button id="btn-new-preset" class="icon-btn" title="Crear nuevo enfoque de CV desde el actual">+</button>
           <button id="btn-del-preset" class="icon-btn danger" title="Eliminar enfoque personalizado">✕</button>
         </div>
@@ -951,28 +952,127 @@
     </div>
   </div>
 
-  <!-- MODAL: CREAR NUEVO ENFOQUE -->
+  <!-- MODAL: CREAR / REESTRUCTURAR ENFOQUE -->
   <div id="modal-new-enfoque" class="modal-backdrop hidden">
-    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Crear nuevo enfoque de currículum">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Crear nuevo enfoque de currículum">
       <div class="modal-header">
-        <h3>🎯 Nuevo Enfoque de Currículum</h3>
+        <h3 id="new-enfoque-modal-title">🎯 Nuevo Enfoque de Currículum</h3>
         <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-new-enfoque">✕</button>
       </div>
       <div class="modal-body">
-        <div class="ai-callout" style="margin-bottom:12px;">
-          <strong>¿Para qué sirve crear un Enfoque?</strong>
-          <p style="margin:6px 0 0 0;">Este espacio te permite tener <strong>más de un tipo de currículum</strong> a partir de una misma base de datos, adaptando tu titular, resumen profesional y diseño al tipo de trabajo o industria a la que postulas, sin perder ni duplicar tu historial.</p>
+        <div class="enfoque-step-bar" id="new-enfoque-step-bar">
+          <span class="enfoque-step-pill active" data-enfoque-step-pill="1">1. Nombre y fuente</span>
+          <span class="enfoque-step-pill" data-enfoque-step-pill="2">2. Preguntas SenseNova IA</span>
+          <span class="enfoque-step-pill" data-enfoque-step-pill="3">3. Vista previa y confirmar</span>
         </div>
+
+        <!-- PASO 1: NOMBRE + FUENTE DE CV -->
+        <div id="enfoque-step-1">
+          <div class="field">
+            <label for="inp-new-enfoque-name">Nombre del Enfoque</label>
+            <input id="inp-new-enfoque-name" type="text" maxlength="90" placeholder="Ej. Gerencia Ingeniería, Diseño Industrial, Freelance CAD...">
+          </div>
+
+          <div class="field" id="enfoque-source-field" style="margin-top:10px;">
+            <label>¿Qué currículum deseas usar como punto de partida?</label>
+            <div class="enfoque-source-grid">
+              <label class="enfoque-source-card selected" id="card-enfoque-src-base">
+                <input type="radio" name="enfoque-source" value="base" checked>
+                <span>
+                  <span class="enfoque-source-title">Usar el CV ya cargado</span>
+                  <span class="enfoque-source-desc">Parte desde tu currículum actual sin perder tus otros enfoques.</span>
+                </span>
+              </label>
+              <label class="enfoque-source-card" id="card-enfoque-src-upload">
+                <input type="radio" name="enfoque-source" value="upload">
+                <span>
+                  <span class="enfoque-source-title">Cargar otro CV o plantilla</span>
+                  <span class="enfoque-source-desc">Sube un PDF, Word (.docx) o plantilla .json propio para este enfoque independiente.</span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div id="enfoque-base-options" style="margin-top:10px;">
+            <label class="switch-inline">
+              <input type="checkbox" id="chk-new-enfoque-independent" checked>
+              <span>Hacer este enfoque independiente (sus secciones, textos y diseño propios no alterarán tu CV base)</span>
+            </label>
+          </div>
+
+          <div id="enfoque-upload-box" class="enfoque-upload-box hidden">
+            <div class="btn-row" style="align-items:center;flex-wrap:wrap;">
+              <input id="inp-new-enfoque-file" type="file" accept=".pdf,.docx,.json" hidden>
+              <button type="button" id="btn-new-enfoque-pick-file" class="secondary-btn">📄 Seleccionar PDF, Word (.docx) o .json</button>
+              <span id="new-enfoque-file-status" class="muted-small">Ningún archivo cargado todavía.</span>
+            </div>
+            <div id="new-enfoque-file-preview" class="import-doc-preview hidden"></div>
+          </div>
+
+          <div class="field" style="margin-top:12px;">
+            <label for="inp-new-enfoque-goal">Cargo objetivo, industria o instrucciones para SenseNova IA (opcional)</label>
+            <textarea id="inp-new-enfoque-goal" rows="2" placeholder="Ej. Postulo a cargos de Jefe de Oficina Técnica en minería/manufactura; quiero destacar automatización DFM y liderazgo..."></textarea>
+          </div>
+        </div>
+
+        <!-- PASO 2: PREGUNTAS SENSENOVA -->
+        <div id="enfoque-step-2" class="hidden">
+          <p id="enfoque-ai-q-status" class="hint-text">SenseNova está preparando preguntas personalizadas...</p>
+          <div id="enfoque-ai-questions" class="rec-questions-list"></div>
+        </div>
+
+        <!-- PASO 3: VISTA PREVIA REESTRUCTURADA -->
+        <div id="enfoque-step-3" class="hidden">
+          <p id="enfoque-ai-prev-status" class="hint-text"></p>
+          <div id="enfoque-ai-preview" class="enfoque-preview-grid"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer" id="enfoque-footer-1">
+        <span class="muted-small" id="enfoque-step-1-hint">Puedes crearlo directo o dejar que SenseNova lo reestructure con preguntas.</span>
+        <div class="btn-row">
+          <button type="button" class="ghost-btn" data-close="modal-new-enfoque">Cancelar</button>
+          <button type="button" id="btn-create-enfoque" class="secondary-btn">Crear sin IA</button>
+          <button type="button" id="btn-new-enfoque-ai-next" class="cta-btn small">✨ Reestructurar con SenseNova IA →</button>
+        </div>
+      </div>
+
+      <div class="modal-footer hidden" id="enfoque-footer-2">
+        <button type="button" id="btn-enfoque-back-1" class="ghost-btn">← Volver</button>
+        <div class="btn-row">
+          <button type="button" class="ghost-btn" data-close="modal-new-enfoque">Cancelar</button>
+          <button type="button" id="btn-enfoque-ai-generate" class="cta-btn small">✨ Generar vista previa →</button>
+        </div>
+      </div>
+
+      <div class="modal-footer hidden" id="enfoque-footer-3">
+        <button type="button" id="btn-enfoque-back-2" class="ghost-btn">← Ajustar respuestas</button>
+        <div class="btn-row">
+          <button type="button" class="ghost-btn" data-close="modal-new-enfoque">Cancelar</button>
+          <button type="button" id="btn-enfoque-ai-apply" class="cta-btn small">✓ Confirmar y aplicar enfoque</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: RENOMBRAR ENFOQUE -->
+  <div id="modal-rename-enfoque" class="modal-backdrop hidden">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Renombrar enfoque de currículum">
+      <div class="modal-header">
+        <h3>✎ Renombrar Enfoque</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-rename-enfoque">✕</button>
+      </div>
+      <div class="modal-body">
         <div class="field">
-          <label for="inp-new-enfoque-name">Nombre del nuevo Enfoque</label>
-          <input id="inp-new-enfoque-name" type="text" placeholder="Ej. Gerencia Ingeniería, Diseño Industrial, Freelance CAD...">
+          <label for="inp-rename-enfoque-name">Nombre del Enfoque</label>
+          <input id="inp-rename-enfoque-name" type="text" maxlength="90" placeholder="Ej. Gerencia Ingeniería, Diseño Industrial, Freelance CAD...">
         </div>
       </div>
       <div class="modal-footer">
-        <span class="muted-small">Se creará copiando la configuración del enfoque actual.</span>
+        <span class="muted-small">Solo cambia el nombre; el contenido y diseño del enfoque se mantienen.</span>
         <div class="btn-row">
-          <button type="button" class="ghost-btn" data-close="modal-new-enfoque">Cancelar</button>
-          <button type="button" id="btn-create-enfoque" class="cta-btn small">Crear Enfoque</button>
+          <button type="button" class="ghost-btn" data-close="modal-rename-enfoque">Cancelar</button>
+          <button type="button" id="btn-save-enfoque-name" class="cta-btn small">Guardar nombre</button>
         </div>
       </div>
     </div>

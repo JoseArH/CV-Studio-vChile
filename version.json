@@ -1,7 +1,7 @@
 {
-  "version": "2.4.1",
+  "version": "2.5.0",
   "recommended": true,
-  "notes": "Icono en bandeja de Windows para abrir o cerrar CV Studio y detener el servidor.",
+  "notes": "Enfoques independientes (desde CV actual o PDF/Word/JSON), edición de nombres y reestructuración guiada con SenseNova IA.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }
