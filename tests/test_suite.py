@@ -1455,6 +1455,7 @@ def test_job_search_dead_url_and_hallucination_guards(monkeypatch):
     live_bne = js._verify_listing_url_alive({"url": "https://www.bne.gob.cl/ofertas/1592266", "title": "Bolsa Nacional de Empleo"})
     assert live_bne is not None
     assert live_bne["title"] == "Encargado Ambiental - Macul"
+    assert live_bne["url"] == "https://www.bne.cl/ofertas/1592266"
 
     # 4. Binding rejects hallucinated Gemini URLs and keeps only verified pool URLs
     pool = [{"title": "Inspector Medio Ambiente", "url": "https://www.trabajando.cl/trabajo/6156920-inspector-medio-ambiente", "portal": "Trabajando.cl"}]
@@ -1465,6 +1466,30 @@ def test_job_search_dead_url_and_hallucination_guards(monkeypatch):
     bound = js._bind_jobs_to_verified_listings(gemini_out, pool)
     assert len(bound) == 1
     assert bound[0]["url"] == pool[0]["url"]
+
+    # 6. _normalize_jobs_payload preserves explicit exceptionReason and infers fallback reason
+    norm_exc = js._normalize_jobs_payload(
+        {
+            "jobs": [
+                {
+                    "title": "Analista SIG",
+                    "url": "https://www.bne.cl/ofertas/1234",
+                    "matchScore": 90,
+                    "salaryText": "$1.800.000 CLP",
+                    "isExceptionHighlight": True,
+                },
+                {
+                    "title": "Geógrafo",
+                    "url": "https://www.bne.cl/ofertas/5678",
+                    "matchScore": 85,
+                    "isExceptionHighlight": True,
+                    "exceptionReason": "Cercanía",
+                },
+            ]
+        }
+    )
+    assert norm_exc[0]["exceptionReason"] == "Sueldo atractivo"
+    assert norm_exc[1]["exceptionReason"] == "Cercanía"
 
     # 5. Grounding fallback must raise JobSearchError if Gemini returns ungrounded (sources=[]) jobs
     monkeypatch.setattr(js, "_fetch_chile_web_listings", lambda terms, max_per_query=10: [])
@@ -1538,7 +1563,7 @@ def test_job_search_term_expansion_and_new_portals(monkeypatch):
     monkeypatch.setattr(js.requests, "post", lambda *a, **kw: _PostResp())
     bne_items = js._fetch_bne_api(["Ambiental", "SIG"], max_items=10)
     assert len(bne_items) == 1
-    assert bne_items[0]["url"] == "https://www.bne.gob.cl/ofertas/1001"
+    assert bne_items[0]["url"] == "https://www.bne.cl/ofertas/1001"
 
     # 4. Empleos Públicos fetcher parses open calls and matches relevant ones
     class _EpResp:

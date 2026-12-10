@@ -174,3 +174,19 @@ def test_browser_opener_parses_exe_and_focuses_new_or_existing(monkeypatch: pyte
     monkeypatch.setattr(browser_opener, "_list_visible_browser_windows", lambda _exes, _excl: [303])
     browser_opener._focus_browser_after_open({"chrome.exe"}, [303], {101})
     assert focused == [303, 303]
+
+
+def test_get_default_browser_exes_prefers_shell_assoc(monkeypatch: pytest.MonkeyPatch):
+    from services import browser_opener
+
+    assert browser_opener.parse_browser_exe_names(
+        r'"C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "%1"'
+    ) == {"firefox.exe"}
+
+    monkeypatch.setattr(browser_opener.os, "name", "nt")
+    monkeypatch.setattr(
+        browser_opener,
+        "_query_shell_assoc_exes",
+        lambda scheme: {"brave.exe"} if scheme == "https" else set(),
+    )
+    assert browser_opener.get_default_browser_exes() == {"brave.exe"}

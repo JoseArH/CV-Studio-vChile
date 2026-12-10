@@ -43,6 +43,7 @@
   const JOBS_COORDS_KEY = "cv_jobs_coords";
   const JOBS_TRANSPORT_KEY = "cv_jobs_transport";
   const JOBS_RADIUS_KEY = "cv_jobs_radius";
+  const PRESET_BANNER_DISMISSED_KEY = "cv_studio_preset_banner_dismissed_v1";
   const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
   const UI_PALETTES = [
     { id: "obsidian_cyan", name: "Azul Cobalto & Ámbar", colors: ["#0E1522", "#1964D8", "#F0B63A"] },
@@ -1019,40 +1020,61 @@
     const isCustomPreset = preset && preset.id !== "preset-integral";
     const independent = isIndependentPreset(preset);
 
-    const pb = $("#preset-banner");
-    pb.classList.remove("hidden");
-    let msg = "";
-    if (isBase) {
-      msg = `<span><strong>${escHtml((preset && preset.name) || "Enfoque Base")}</strong> — Funciona como tu CV completo y define los <strong>datos de contacto</strong> más las secciones marcadas con <strong>🔗 Repetir en todos los enfoques</strong>.</span>`;
-    } else if (independent) {
-      msg = `<span>Enfoque independiente: <strong>${escHtml(preset.name)}</strong> — Titular, resumen, secciones propias, habilidades y diseño no alteran tu CV base (el contacto y secciones 🔗 se heredan del Base).</span>`;
-    } else {
-      msg = `<span>Enfoque activo: <strong>${escHtml(preset.name)}</strong> — El Titular y Resumen que edites aquí son propios de este enfoque.</span>`;
-    }
-    pb.innerHTML = `${msg}
-      <div class="btn-row">
-        <button type="button" id="btn-rename-preset-banner" class="link-btn">✎ Renombrar</button>
-        ${isCustomPreset ? '<button type="button" id="btn-restructure-preset-banner" class="link-btn">✨ Reestructurar con IA</button>' : ""}
-        ${!isBase && !independent ? '<button type="button" id="btn-reset-preset-text" class="link-btn">Usar texto base</button>' : ""}
-      </div>`;
-    $("#btn-rename-preset-banner").onclick = () => {
-      const topBtn = $("#btn-rename-preset");
-      if (topBtn) topBtn.click();
-    };
-    if ($("#btn-restructure-preset-banner")) {
-      $("#btn-restructure-preset-banner").onclick = () => {
+    const topRestructureBtn = $("#btn-restructure-preset");
+    if (topRestructureBtn) {
+      topRestructureBtn.classList.toggle("hidden", !isCustomPreset);
+      topRestructureBtn.onclick = () => {
         if (typeof window.__openEnfoqueRestructureWizard === "function") {
           window.__openEnfoqueRestructureWizard();
         }
       };
     }
-    if ($("#btn-reset-preset-text")) {
-      $("#btn-reset-preset-text").onclick = () => {
-        commitChange(() => {
-          preset.overrides.headline = null;
-          preset.overrides.summary = null;
-        }, { reRenderEditors: true });
+
+    const pb = $("#preset-banner");
+    const isBannerDismissed = localStorage.getItem(PRESET_BANNER_DISMISSED_KEY) === "1";
+    if (isBannerDismissed) {
+      pb.classList.add("hidden");
+      pb.innerHTML = "";
+    } else {
+      pb.classList.remove("hidden");
+      let msg = "";
+      if (isBase) {
+        msg = `<span><strong>${escHtml((preset && preset.name) || "Enfoque Base")}</strong> — Funciona como tu CV completo y define los <strong>datos de contacto</strong> más las secciones marcadas con <strong>🔗 Repetir en todos los enfoques</strong>.</span>`;
+      } else if (independent) {
+        msg = `<span>Enfoque independiente: <strong>${escHtml(preset.name)}</strong> — Titular, resumen, secciones propias, habilidades y diseño no alteran tu CV base (el contacto y secciones 🔗 se heredan del Base).</span>`;
+      } else {
+        msg = `<span>Enfoque activo: <strong>${escHtml(preset.name)}</strong> — El Titular y Resumen que edites aquí son propios de este enfoque.</span>`;
+      }
+      pb.innerHTML = `${msg}
+        <div class="btn-row">
+          <button type="button" id="btn-rename-preset-banner" class="link-btn">✎ Renombrar</button>
+          ${isCustomPreset ? '<button type="button" id="btn-restructure-preset-banner" class="link-btn">✨ Reestructurar con IA</button>' : ""}
+          ${!isBase && !independent ? '<button type="button" id="btn-reset-preset-text" class="link-btn">Usar texto base</button>' : ""}
+        </div>
+        <button type="button" id="btn-dismiss-preset-banner" class="preset-banner-close" title="Ocultar este aviso" aria-label="Ocultar este aviso">✕</button>`;
+      $("#btn-dismiss-preset-banner").onclick = () => {
+        localStorage.setItem(PRESET_BANNER_DISMISSED_KEY, "1");
+        pb.classList.add("hidden");
       };
+      $("#btn-rename-preset-banner").onclick = () => {
+        const topBtn = $("#btn-rename-preset");
+        if (topBtn) topBtn.click();
+      };
+      if ($("#btn-restructure-preset-banner")) {
+        $("#btn-restructure-preset-banner").onclick = () => {
+          if (typeof window.__openEnfoqueRestructureWizard === "function") {
+            window.__openEnfoqueRestructureWizard();
+          }
+        };
+      }
+      if ($("#btn-reset-preset-text")) {
+        $("#btn-reset-preset-text").onclick = () => {
+          commitChange(() => {
+            preset.overrides.headline = null;
+            preset.overrides.summary = null;
+          }, { reRenderEditors: true });
+        };
+      }
     }
 
     $("#headline-scope-badge").textContent = independent
@@ -3968,6 +3990,12 @@
     }
   }
 
+  function normalizeJobUrl(url) {
+    const raw = String(url || "").trim();
+    if (!raw) return "";
+    return raw.replace(/^https?:\/\/(?:www\.)?bne\.gob\.cl(\/ofertas\/\d+)/i, "https://www.bne.cl$1");
+  }
+
   function renderJobSearchResults(data) {
     const out = $("#job-search-results");
     if (!out) return;
@@ -3979,16 +4007,18 @@
     const noteHtml = data && data.note ? `<div class="muted-small">${escHtml(data.note)}</div>` : "";
     const cardsHtml = jobs
       .map((j, idx) => {
+        const excReasonText = j.exceptionReason ? ` (${escHtml(j.exceptionReason)})` : "";
         const excBadge = j.isExceptionHighlight
-          ? `<span class="t-badge" style="border-color:rgba(245,158,11,.6);color:#fbbf24;">★ Excepción destacada</span>`
+          ? `<span class="t-badge" style="border-color:rgba(245,158,11,.6);color:#fbbf24;">★ Excepción destacada${excReasonText}</span>`
           : "";
         const distPill = j.distanceKmApprox
           ? `<span class="job-key-pill travel">📍 ${escHtml(j.distanceKmApprox)}</span>`
           : "";
         const salaryVal = j.salaryText || "Sueldo no especificado";
         const isUnspecifiedSal = salaryVal.toLowerCase().includes("no especificado");
-        const linkBtn = j.url
-          ? `<a class="cta-btn small job-open-link-btn" href="${escHtml(j.url)}" target="_blank" rel="noopener noreferrer">Ver oferta ↗</a>`
+        const jobUrl = normalizeJobUrl(j.url);
+        const linkBtn = jobUrl
+          ? `<a class="cta-btn small job-open-link-btn" href="${escHtml(jobUrl)}" target="_blank" rel="noopener noreferrer">Ver oferta ↗</a>`
           : "";
         return `
           <div class="job-card ${j.isExceptionHighlight ? "is-exception" : ""}">

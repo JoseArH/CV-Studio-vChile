@@ -42,37 +42,68 @@ def parse_browser_exe_names(command: str) -> set[str]:
     return names
 
 
-def get_default_browser_exes() -> set[str]:
-    """Consulta en el Registro de Windows el navegador predeterminado para enlaces http(s)."""
+def _query_shell_assoc_exes(scheme: str) -> set[str]:
+    """Consulta la API Shell de Windows (soporta UserChoiceLatest en Windows 11 24H2+)."""
     if os.name != "nt":
         return set()
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        shlwapi = ctypes.windll.shlwapi
+        for str_id in (2, 1):  # ASSOCSTR_EXECUTABLE, ASSOCSTR_COMMAND
+            size = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(size.value)
+            hr = shlwapi.AssocQueryStringW(0, str_id, scheme, "open", buf, ctypes.byref(size))
+            if hr == 0 and buf.value:
+                names = parse_browser_exe_names(buf.value)
+                if names:
+                    return names
+    except Exception:
+        pass
+    return set()
+
+
+def get_default_browser_exes() -> set[str]:
+    """Consulta el navegador predeterminado de Windows para enlaces http(s)."""
+    if os.name != "nt":
+        return set()
+
+    for scheme in ("https", "http"):
+        names = _query_shell_assoc_exes(scheme)
+        if names:
+            return names
+
     try:
         import winreg
     except ImportError:
         return set()
 
     for scheme in ("https", "http"):
-        try:
-            key_path = rf"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoice"
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
-                prog_id, _ = winreg.QueryValueEx(key, "ProgId")
-            prog_id = str(prog_id or "").strip()
-            if not prog_id:
-                continue
-            for root, sub in (
-                (winreg.HKEY_CURRENT_USER, rf"Software\Classes\{prog_id}\shell\open\command"),
-                (winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\shell\open\command"),
-            ):
-                try:
-                    with winreg.OpenKey(root, sub) as cmd_key:
-                        cmd, _ = winreg.QueryValueEx(cmd_key, "")
-                    names = parse_browser_exe_names(str(cmd or ""))
-                    if names:
-                        return names
-                except OSError:
+        for subkey in (
+            rf"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoiceLatest\ProgId",
+            rf"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoice",
+        ):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey) as key:
+                    prog_id, _ = winreg.QueryValueEx(key, "ProgId")
+                prog_id = str(prog_id or "").strip()
+                if not prog_id:
                     continue
-        except OSError:
-            continue
+                for root, sub in (
+                    (winreg.HKEY_CURRENT_USER, rf"Software\Classes\{prog_id}\shell\open\command"),
+                    (winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\shell\open\command"),
+                ):
+                    try:
+                        with winreg.OpenKey(root, sub) as cmd_key:
+                            cmd, _ = winreg.QueryValueEx(cmd_key, "")
+                        names = parse_browser_exe_names(str(cmd or ""))
+                        if names:
+                            return names
+                    except OSError:
+                        continue
+            except OSError:
+                continue
     return set()
 
 

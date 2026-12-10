@@ -1269,6 +1269,35 @@ code {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  position: relative;
+  padding-right: 34px;
+}
+
+.preset-banner-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.preset-banner-close:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: currentColor;
 }
 
 /* --------------------------------------------------------------------------

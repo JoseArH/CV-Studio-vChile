@@ -1,7 +1,7 @@
 {
-  "version": "2.6.0",
+  "version": "2.6.1",
   "recommended": true,
-  "notes": "Enfoque Base con contacto unificado, secciones repetibles sincronizadas en vivo entre enfoques y resolución guiada de conflictos.",
+  "notes": "Mejora para apertura en variedad de Navegadores.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }

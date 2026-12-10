@@ -1008,7 +1008,7 @@ def _fetch_bne_api(terms: list[str], max_items: int = 16) -> list[dict[str, str]
         desc = _strip_tags(str(row.get("descripcion") or ""))
         candidate = {
             "title": title[:180],
-            "url": f"https://www.bne.gob.cl/ofertas/{oid_int}",
+            "url": f"https://www.bne.cl/ofertas/{oid_int}",
             "snippet": f"{company} · {loc} — {desc}".strip(" —")[:420],
             "portal": "BNE",
             "_verified_live": True,
@@ -1229,7 +1229,7 @@ def _verify_listing_url_alive(item: dict[str, Any]) -> dict[str, Any] | None:
             return {
                 **item,
                 "title": cur_title[:180],
-                "url": f"https://www.bne.gob.cl/ofertas/{m_bne.group(1)}",
+                "url": f"https://www.bne.cl/ofertas/{m_bne.group(1)}",
                 "portal": "BNE",
                 "_verified_live": True,
             }
@@ -1462,6 +1462,19 @@ def _normalize_jobs_payload(parsed: dict[str, Any]) -> list[dict[str, Any]]:
         salary = str(row.get("salaryText") or "").strip() or "Sueldo no especificado"
         dist = row.get("distanceKmApprox")
         dist_text = str(dist).strip() if dist not in (None, "", "null") else None
+        match_reason = str(row.get("matchReason") or "").strip()[:320]
+        is_exc = bool(row.get("isExceptionHighlight"))
+        raw_exc_reason = row.get("exceptionReason")
+        exc_reason = str(raw_exc_reason).strip()[:80] if raw_exc_reason not in (None, "", "null") else ""
+        if is_exc and not exc_reason:
+            has_sal = "no especificado" not in salary.lower() and any(ch.isdigit() for ch in salary)
+            has_near = bool(dist_text) or any(tok in match_reason.lower() for tok in ("cercan", "santiago centro", "cerca"))
+            if has_sal and has_near:
+                exc_reason = "Sueldo atractivo y cercanía"
+            elif has_sal:
+                exc_reason = "Sueldo atractivo"
+            elif has_near:
+                exc_reason = "Cercanía"
         out.append(
             {
                 "title": title[:160],
@@ -1474,8 +1487,9 @@ def _normalize_jobs_payload(parsed: dict[str, Any]) -> list[dict[str, Any]]:
                 "publishedText": str(row.get("publishedText") or "Reciente").strip()[:60],
                 "url": url,
                 "matchScore": score,
-                "matchReason": str(row.get("matchReason") or "").strip()[:320],
-                "isExceptionHighlight": bool(row.get("isExceptionHighlight")),
+                "matchReason": match_reason,
+                "isExceptionHighlight": is_exc,
+                "exceptionReason": exc_reason if (is_exc and exc_reason) else None,
             }
         )
     out.sort(key=lambda j: j["matchScore"], reverse=True)
@@ -1502,7 +1516,7 @@ def _build_ranking_prompt(
         "2. Sueldo: Si el aviso NO indica renta/sueldo, NO lo descartes; coloca exactamente \"Sueldo no especificado\" en salaryText.",
         f"3. Antigüedad: Tope preferido {max_days} días. "
         + (
-            "Si un aviso supera ese plazo pero destaca por sueldo atractivo o cercanía a Santiago Centro, inclúyelo con isExceptionHighlight=true."
+            "Si un aviso supera ese plazo pero destaca por sueldo atractivo o cercanía a Santiago Centro, inclúyelo con isExceptionHighlight=true e indica en exceptionReason el motivo breve ('Sueldo atractivo', 'Cercanía' o 'Sueldo atractivo y cercanía'; si no es excepción, deja null)."
             if allow_exc
             else "Descarta avisos claramente más antiguos que el tope."
         ),
@@ -1531,7 +1545,8 @@ def _build_ranking_prompt(
         '      "url": "https://...",\n'
         '      "matchScore": 88,\n'
         '      "matchReason": "Explicación breve y honesta de compatibilidad con este enfoque de CV",\n'
-        '      "isExceptionHighlight": false\n'
+        '      "isExceptionHighlight": false,\n'
+        '      "exceptionReason": "Sueldo atractivo | Cercanía | Sueldo atractivo y cercanía | null"\n'
         '    }\n'
         '  ]\n'
         '}'
