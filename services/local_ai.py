@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -33,6 +34,12 @@ def _candidate_dotenv_paths() -> list[Path]:
         paths.append(Path(local_app) / "CVStudio" / ".env")
     paths.append(Path(__file__).resolve().parent.parent / ".env")
     return paths
+
+
+def _primary_byok_env_path() -> Path:
+    """Ruta preferida y persistente fuera del código para guardar claves BYOK."""
+    paths = _candidate_dotenv_paths()
+    return paths[0] if paths else (Path(__file__).resolve().parent.parent / ".env")
 
 
 def _load_dotenv_key(var_name: str) -> str:
@@ -61,22 +68,140 @@ def get_sensenova_key() -> str:
     return _load_dotenv_key("SENSENOVA_API_KEY")
 
 
+def get_mistral_key() -> str:
+    return _load_dotenv_key("MISTRAL_API_KEY")
+
+
+def get_openrouter_key() -> str:
+    return _load_dotenv_key("OPENROUTER_API_KEY")
+
+
+def get_groq_key() -> str:
+    return _load_dotenv_key("GROQ_API_KEY")
+
+
+def get_provider_key(provider_id: str) -> str:
+    pid = str(provider_id or "").strip().lower()
+    if pid == "sensenova":
+        return get_sensenova_key() or DEFAULT_SENSENOVA_KEY
+    if pid == "mistral":
+        return get_mistral_key()
+    if pid == "openrouter":
+        return get_openrouter_key()
+    if pid == "groq":
+        return get_groq_key()
+    return ""
+
+
+BYOK_ALLOWED_KEYS: tuple[str, ...] = (
+    "SENSENOVA_API_KEY",
+    "MISTRAL_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GROQ_API_KEY",
+    "GEMINI_API_KEY",
+)
+
+
+def _mask_secret(value: str) -> str:
+    val = str(value or "").strip()
+    if not val:
+        return ""
+    if len(val) <= 8:
+        return "•" * len(val)
+    return f"{val[:4]}••••{val[-4:]}"
+
+
+def get_byok_key_status(env_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Devuelve el estado configurado/enmascarado de las claves BYOK (nunca el valor real)."""
+    file_vals: dict[str, str] = {}
+    if env_path is not None:
+        if env_path.is_file():
+            try:
+                for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                    line = raw_line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    file_vals[k.strip()] = v.strip().strip('"').strip("'")
+            except OSError:
+                pass
+    status: dict[str, dict[str, Any]] = {}
+    for key_name in BYOK_ALLOWED_KEYS:
+        val = file_vals.get(key_name, "") if env_path is not None else _load_dotenv_key(key_name)
+        status[key_name] = {
+            "configured": bool(val),
+            "masked": _mask_secret(val),
+        }
+    return status
+
+
+def save_byok_keys(updates: dict[str, Any], env_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Guarda o limpia claves BYOK en el .env local preservando otras variables y comentarios."""
+    target = env_path or _primary_byok_env_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    clean_updates: dict[str, str] = {}
+    for k, v in (updates or {}).items():
+        if k not in BYOK_ALLOWED_KEYS:
+            continue
+        val = str(v or "").strip()
+        if not val:
+            continue  # cadena vacía = no tocar la clave existente
+        clean_updates[k] = "" if val == "__CLEAR__" else val
+
+    lines = target.read_text(encoding="utf-8").splitlines() if target.is_file() else []
+    seen: set[str] = set()
+    new_lines: list[str] = []
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            k, _ = stripped.split("=", 1)
+            k = k.strip()
+            if k in clean_updates:
+                seen.add(k)
+                new_val = clean_updates[k]
+                if new_val:
+                    new_lines.append(f"{k}={new_val}")
+                    os.environ[k] = new_val
+                else:
+                    os.environ.pop(k, None)
+                continue
+        new_lines.append(raw_line)
+
+    for k, new_val in clean_updates.items():
+        if k not in seen and new_val:
+            new_lines.append(f"{k}={new_val}")
+            os.environ[k] = new_val
+
+    content = ("\n".join(new_lines).rstrip() + "\n") if new_lines else ""
+    target.write_text(content, encoding="utf-8")
+    clear_model_cache()
+    _PROVIDER_COOLDOWN.clear()
+    return get_byok_key_status(env_path=env_path)
+
+
 def get_access_tier_status() -> dict[str, Any]:
     """Describe el nivel de acceso activo sin exponer nunca los valores de las claves."""
     has_sensenova = bool(_load_dotenv_key("SENSENOVA_API_KEY"))
+    has_mistral = bool(_load_dotenv_key("MISTRAL_API_KEY"))
+    has_openrouter = bool(_load_dotenv_key("OPENROUTER_API_KEY"))
+    has_groq = bool(_load_dotenv_key("GROQ_API_KEY"))
     has_gemini = bool(_load_dotenv_key("GEMINI_API_KEY"))
     has_tavily = bool(_load_dotenv_key("TAVILY_API_KEY"))
-    has_pin = bool(_load_dotenv_key("JOB_SEARCH_PASSWORD"))
-    has_job_search = has_gemini and has_tavily and has_pin
-    if has_sensenova and has_job_search:
+    has_job_search = has_gemini
+    if has_job_search:
         tier = "tier1"
-    elif has_sensenova:
+    elif has_sensenova or has_mistral or has_openrouter or has_groq:
         tier = "tier2"
     else:
         tier = "tier3"
     return {
         "tier": tier,
         "hasSenseNova": has_sensenova,
+        "hasMistral": has_mistral,
+        "hasOpenRouter": has_openrouter,
+        "hasGroq": has_groq,
+        "hasGemini": has_gemini,
+        "hasTavily": has_tavily,
         "hasJobSearch": has_job_search,
     }
 
@@ -84,20 +209,129 @@ def get_access_tier_status() -> dict[str, Any]:
 DEFAULT_SENSENOVA_KEY = ""
 
 DEFAULT_ENDPOINTS: dict[str, str] = {
+    "auto": "https://token.sensenova.ai/v1",
     "sensenova": "https://token.sensenova.ai/v1",
+    "mistral": "https://api.mistral.ai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "groq": "https://api.groq.com/openai/v1",
     "custom": "http://127.0.0.1:8000/v1",
 }
 
 PROVIDER_DEFS: list[dict[str, str]] = [
+    {"id": "auto", "label": "Rotación Inteligente (Multi-IA)", "kind": "auto"},
     {"id": "sensenova", "label": "SenseNova API", "kind": "openai"},
+    {"id": "mistral", "label": "Mistral AI", "kind": "openai"},
+    {"id": "openrouter", "label": "OpenRouter (Gratis)", "kind": "openai"},
+    {"id": "groq", "label": "Groq Cloud", "kind": "openai"},
     {"id": "custom", "label": "Servidor OpenAI-compatible", "kind": "openai"},
 ]
 
-ALLOWED_CLOUD_HOSTS = {"token.sensenova.ai", "token.sensenova.cn"}
+ALLOWED_CLOUD_HOSTS = {
+    "token.sensenova.ai",
+    "token.sensenova.cn",
+    "api.mistral.ai",
+    "openrouter.ai",
+    "api.groq.com",
+}
+
+OPENROUTER_CURATED_FREE_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "label": "NVIDIA · Nemotron 3 Ultra 550B (Gratis)",
+        "company": "NVIDIA",
+        "sizeLabel": "550B",
+        "params": "550B",
+        "capabilities": ["tools"],
+    },
+    {
+        "id": "meta/muse-ember-1.1:free",
+        "label": "Meta · Muse Ember 1.1 (Gratis)",
+        "company": "Meta",
+        "sizeLabel": "1M ctx",
+        "params": "",
+        "capabilities": [],
+    },
+    {
+        "id": "google/gemma-4-31b-it:free",
+        "label": "Google · Gemma 4 31B (Gratis)",
+        "company": "Google",
+        "sizeLabel": "31B",
+        "params": "31B",
+        "capabilities": [],
+    },
+]
+
+MISTRAL_CURATED_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "mistral-small-latest",
+        "label": "Mistral Small (Rápido)",
+        "company": "Mistral",
+        "sizeLabel": "",
+        "params": "",
+        "capabilities": ["tools"],
+    },
+    {
+        "id": "mistral-medium-latest",
+        "label": "Mistral Medium (Inteligente)",
+        "company": "Mistral",
+        "sizeLabel": "",
+        "params": "",
+        "capabilities": ["tools"],
+    },
+    {
+        "id": "ministral-14b-latest",
+        "label": "Ministral 14B",
+        "company": "Mistral",
+        "sizeLabel": "14B",
+        "params": "14B",
+        "capabilities": [],
+    },
+]
+
+GROQ_CURATED_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "llama-3.3-70b-versatile",
+        "label": "Meta · Llama 3.3 70B (Groq)",
+        "company": "Meta",
+        "sizeLabel": "70B",
+        "params": "70B",
+        "capabilities": ["tools"],
+    },
+    {
+        "id": "qwen/qwen3-32b",
+        "label": "Alibaba · Qwen3 32B (Groq)",
+        "company": "Alibaba",
+        "sizeLabel": "32B",
+        "params": "32B",
+        "capabilities": [],
+    },
+    {
+        "id": "llama-3.1-8b-instant",
+        "label": "Meta · Llama 3.1 8B Instant (Groq)",
+        "company": "Meta",
+        "sizeLabel": "8B",
+        "params": "8B",
+        "capabilities": [],
+    },
+]
+
+_DEFAULT_MODEL_BY_PROVIDER: dict[str, str] = {
+    "auto": "auto-rotate",
+    "sensenova": "sensenova-6.8-flash",
+    "mistral": "mistral-small-latest",
+    "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "groq": "llama-3.3-70b-versatile",
+    "custom": "",
+}
+
+_PROVIDER_COOLDOWN: dict[str, float] = {}
+_COOLDOWN_SEC = 60.0
+_ROTATION_LOCK = threading.Lock()
+_ROTATION_INDEX = 0
 
 HINT = (
-    "SenseNova usa https://token.sensenova.ai/v1 con tu API Key. "
-    "Pulsa ↻ junto al selector de modelo para consultar la lista viva de modelos disponibles."
+    "Usa Rotación Inteligente (Multi-IA) o elige SenseNova, Mistral, OpenRouter (Gratis) o Groq. "
+    "Pulsa ↻ junto al selector de modelo para consultar la lista disponible."
 )
 
 MODEL_CACHE_TTL = 20.0
@@ -111,6 +345,7 @@ _DAILY_USAGE: dict[str, Any] = {
     "tokens": 0,
     "quotaExhausted": False,
     "lastModel": "",
+    "lastProvider": "",
     "lastCheckedAt": "",
 }
 
@@ -126,7 +361,7 @@ def _usage_store_path() -> Path:
 def _load_usage_store() -> dict[str, Any]:
     path = _usage_store_path()
     today = dt.date.today().isoformat()
-    default_store: dict[str, Any] = {"date": today, "sensenova": {}, "gemini": {}}
+    default_store: dict[str, Any] = {"date": today, "sensenova": {}, "gemini": {}, "providers": {}}
     if not path.is_file():
         return default_store
     try:
@@ -135,6 +370,7 @@ def _load_usage_store() -> dict[str, Any]:
             return default_store
         data.setdefault("sensenova", {})
         data.setdefault("gemini", {})
+        data.setdefault("providers", {})
         return data
     except Exception:
         return default_store
@@ -157,6 +393,8 @@ def _sync_daily_usage_day() -> None:
             "requests": 0,
             "tokens": 0,
             "quotaExhausted": False,
+            "lastProvider": "",
+            "lastModel": "",
         })
     store = _load_usage_store()
     sn = store.get("sensenova") or {}
@@ -166,15 +404,25 @@ def _sync_daily_usage_day() -> None:
         _DAILY_USAGE["quotaExhausted"] = bool(sn.get("quotaExhausted"))
         if sn.get("lastModel"):
             _DAILY_USAGE["lastModel"] = str(sn["lastModel"])
+        if sn.get("lastProvider"):
+            _DAILY_USAGE["lastProvider"] = str(sn["lastProvider"])
 
 
-def _record_usage(tokens: int = 0, *, model: str = "", exhausted: bool = False) -> None:
+def _record_usage(
+    tokens: int = 0,
+    *,
+    model: str = "",
+    provider_id: str = "sensenova",
+    exhausted: bool = False,
+) -> None:
     _sync_daily_usage_day()
     _DAILY_USAGE["requests"] = int(_DAILY_USAGE["requests"]) + 1
     _DAILY_USAGE["tokens"] = int(_DAILY_USAGE["tokens"]) + max(0, int(tokens or 0))
     if model:
         _DAILY_USAGE["lastModel"] = model
-    if exhausted:
+    if provider_id:
+        _DAILY_USAGE["lastProvider"] = provider_id
+    if exhausted and provider_id == "sensenova":
         _DAILY_USAGE["quotaExhausted"] = True
     store = _load_usage_store()
     store["sensenova"] = {
@@ -182,6 +430,15 @@ def _record_usage(tokens: int = 0, *, model: str = "", exhausted: bool = False) 
         "tokens": _DAILY_USAGE["tokens"],
         "quotaExhausted": _DAILY_USAGE["quotaExhausted"],
         "lastModel": _DAILY_USAGE["lastModel"],
+        "lastProvider": _DAILY_USAGE["lastProvider"],
+    }
+    provs = store.setdefault("providers", {})
+    p_cur = provs.get(provider_id) if isinstance(provs.get(provider_id), dict) else {}
+    provs[provider_id] = {
+        "requests": int(p_cur.get("requests") or 0) + 1,
+        "tokens": int(p_cur.get("tokens") or 0) + max(0, int(tokens or 0)),
+        "quotaExhausted": bool(p_cur.get("quotaExhausted")) or exhausted,
+        "lastModel": model or p_cur.get("lastModel", ""),
     }
     _save_usage_store(store)
 
@@ -191,9 +448,11 @@ def get_usage_stats() -> dict[str, Any]:
     used = int(_DAILY_USAGE["requests"])
     exhausted = bool(_DAILY_USAGE["quotaExhausted"])
     remaining = 0 if exhausted else max(0, SENSENOVA_DAILY_LIMIT - used)
+    store = _load_usage_store()
     out = dict(_DAILY_USAGE)
     out["dailyLimit"] = SENSENOVA_DAILY_LIMIT
     out["remaining"] = remaining
+    out["providers"] = store.get("providers") or {}
     return out
 
 GLOSSARY_ES_PT = {
@@ -244,7 +503,7 @@ def _host_is_local(host: str) -> bool:
 
 
 def validate_endpoint(url: str) -> str:
-    """Valida que el endpoint de IA sea local o un host SenseNova permitido."""
+    """Valida que el endpoint de IA sea local o un host cloud en allowlist segura."""
     text = str(url or "").strip()
     parsed = urlparse(text)
     if parsed.scheme not in ("http", "https"):
@@ -257,7 +516,7 @@ def validate_endpoint(url: str) -> str:
     allow_remote = str(os.environ.get("CV_AI_ALLOW_REMOTE") or "").strip() == "1"
     if not _host_is_local(host) and host not in ALLOWED_CLOUD_HOSTS and not allow_remote:
         raise LocalAIError(
-            "Por seguridad solo se permiten SenseNova (token.sensenova.ai) o servidores locales "
+            "Por seguridad solo se permiten proveedores autorizados (SenseNova, Mistral, OpenRouter, Groq) o servidores locales "
             "(127.0.0.1, localhost, red privada). Define CV_AI_ALLOW_REMOTE=1 para otros hosts."
         )
     return text
@@ -278,8 +537,8 @@ def normalize_settings(raw: Any) -> dict[str, Any]:
     if provider_id not in DEFAULT_ENDPOINTS:
         provider_id = "sensenova"
     api_key = str(data.get("apiKey") or "").strip()
-    if provider_id == "sensenova" and not api_key:
-        api_key = get_sensenova_key() or DEFAULT_SENSENOVA_KEY
+    if not api_key and provider_id in ("sensenova", "mistral", "openrouter", "groq"):
+        api_key = get_provider_key(provider_id)
     try:
         timeout = float(data.get("timeoutSec") or 120)
     except (TypeError, ValueError):
@@ -288,9 +547,12 @@ def normalize_settings(raw: Any) -> dict[str, Any]:
         temperature = float(data.get("temperature") if data.get("temperature") is not None else 0.2)
     except (TypeError, ValueError):
         temperature = 0.2
+    model_str = str(data.get("model") or "").strip()
+    if not model_str:
+        model_str = _DEFAULT_MODEL_BY_PROVIDER.get(provider_id, "")
     return {
         "providerId": provider_id,
-        "model": str(data.get("model") or "").strip() or ("sensenova-6.8-flash" if provider_id == "sensenova" else ""),
+        "model": model_str,
         "apiKey": api_key,
         "endpoints": endpoints,
         "timeoutSec": max(20.0, min(600.0, timeout)),
@@ -343,11 +605,36 @@ def _size_label(num_bytes: Any) -> str:
     return ""
 
 
-def _auth_headers(api_key: str) -> dict[str, str]:
+def _auth_headers(api_key: str, provider_id: str = "") -> dict[str, str]:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    if provider_id == "openrouter":
+        headers["HTTP-Referer"] = "http://127.0.0.1:5050"
+        headers["X-Title"] = "CV Studio"
     return headers
+
+
+def _build_rotation_pool(settings: dict[str, Any] | None = None) -> list[tuple[str, str]]:
+    """Cola de candidatos gratuitos intercalados por empresa (solo proveedores con API key)."""
+    ordered_candidates: list[tuple[str, str]] = [
+        ("sensenova", "sensenova-6.8-flash"),
+        ("openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"),
+        ("mistral", "mistral-small-latest"),
+        ("openrouter", "meta/muse-ember-1.1:free"),
+        ("openrouter", "google/gemma-4-31b-it:free"),
+        ("groq", "llama-3.3-70b-versatile"),
+        ("mistral", "mistral-medium-latest"),
+        ("groq", "qwen/qwen3-32b"),
+    ]
+    pool: list[tuple[str, str]] = []
+    for pid, model in ordered_candidates:
+        key = get_provider_key(pid)
+        if not key and settings and settings.get("providerId") == pid:
+            key = str(settings.get("apiKey") or "").strip()
+        if key:
+            pool.append((pid, model))
+    return pool
 
 
 def _probe_provider(
@@ -366,6 +653,32 @@ def _probe_provider(
         "models": [],
         "error": None,
     }
+    if provider_id == "auto":
+        pool = _build_rotation_pool()
+        if pool:
+            active_providers = ", ".join(dict.fromkeys(_provider_def(pid)["label"] for pid, _ in pool))
+            result.update({
+                "available": True,
+                "models": [
+                    {
+                        "id": "auto-rotate",
+                        "label": f"Rotación automática ({len(pool)} rutas: {active_providers})",
+                        "sizeLabel": "",
+                        "params": "",
+                        "capabilities": [],
+                    }
+                ],
+                "error": None,
+            })
+        else:
+            result["error"] = "Configura al menos una clave API en ⋯ Más → Mis claves API."
+        return result
+
+    if provider_id in ("mistral", "openrouter", "groq") and not api_key:
+        key_var = f"{provider_id.upper()}_API_KEY"
+        result["error"] = f"Sin {key_var} configurada (opcional en ⋯ Más → Mis claves API)."
+        return result
+
     key_hash = hashlib.sha1((api_key or "").encode("utf-8")).hexdigest()[:8]
     cache_key = f"{provider_id}|{endpoint}|{key_hash}"
     now = time.time()
@@ -379,7 +692,7 @@ def _probe_provider(
         endpoint = validate_endpoint(endpoint)
         resp = requests.get(
             _models_url(provider_id, endpoint),
-            headers=_auth_headers(api_key),
+            headers=_auth_headers(api_key, provider_id),
             timeout=(min(3.5, timeout), timeout),
             allow_redirects=False,
         )
@@ -398,15 +711,38 @@ def _probe_provider(
         result["error"] = f"Respuesta no JSON desde {endpoint}"
         _MODEL_CACHE[cache_key] = (now, False, [], result["error"])
         return result
-    models: list[dict[str, Any]] = []
-    for item in payload.get("data") or []:
-        if not isinstance(item, dict):
-            continue
-        name = item.get("id")
-        if name:
-            models.append({"id": str(name), "label": str(name), "sizeLabel": "", "params": "", "capabilities": []})
 
-    models.sort(key=_model_intelligence_score, reverse=True)
+    raw_ids = {
+        str(item.get("id"))
+        for item in (payload.get("data") or [])
+        if isinstance(item, dict) and item.get("id")
+    }
+    models: list[dict[str, Any]] = []
+    if provider_id == "openrouter":
+        curated = [copy.deepcopy(m) for m in OPENROUTER_CURATED_FREE_MODELS if m["id"] in raw_ids]
+        models = curated if curated else [copy.deepcopy(m) for m in OPENROUTER_CURATED_FREE_MODELS]
+    elif provider_id == "mistral":
+        curated = [copy.deepcopy(m) for m in MISTRAL_CURATED_MODELS if m["id"] in raw_ids]
+        models = curated if curated else [copy.deepcopy(m) for m in MISTRAL_CURATED_MODELS]
+    elif provider_id == "groq":
+        curated = [copy.deepcopy(m) for m in GROQ_CURATED_MODELS if m["id"] in raw_ids]
+        if curated:
+            models = curated
+        else:
+            for item in payload.get("data") or []:
+                if isinstance(item, dict) and item.get("id"):
+                    name = str(item["id"])
+                    models.append({"id": name, "label": name, "sizeLabel": "", "params": "", "capabilities": []})
+    else:
+        for item in payload.get("data") or []:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("id")
+            if name:
+                models.append({"id": str(name), "label": str(name), "sizeLabel": "", "params": "", "capabilities": []})
+
+    if provider_id not in ("openrouter", "mistral"):
+        models.sort(key=_model_intelligence_score, reverse=True)
     result.update({"available": True, "models": models, "error": None})
     _MODEL_CACHE[cache_key] = (now, True, models, None)
     return result
@@ -484,7 +820,7 @@ def discover(settings: Any) -> dict[str, Any]:
                 _probe_provider,
                 pid,
                 cfg["endpoints"][pid],
-                cfg["apiKey"] if pid == cfg["providerId"] else ((get_sensenova_key() or DEFAULT_SENSENOVA_KEY) if pid == "sensenova" else ""),
+                cfg["apiKey"] if pid == cfg["providerId"] else get_provider_key(pid),
             )
             for pid in provider_ids
         }
@@ -532,26 +868,28 @@ def _request_timeout(settings: dict[str, Any]) -> tuple[float, float]:
     return (min(10.0, read_timeout), read_timeout)
 
 
-def chat(
-    settings: Any,
+class _RetryableAIError(LocalAIError):
+    """Error recuperable (HTTP 429/503/5xx, timeout o respuesta vacía) elegible para failover."""
+
+    def __init__(self, message: str, *, cooldown: bool = False) -> None:
+        super().__init__(message)
+        self.cooldown = cooldown
+
+
+def _chat_single_provider(
+    cfg: dict[str, Any],
+    provider_id: str,
+    model: str,
+    api_key: str,
     messages: list[dict[str, str]],
     *,
     json_mode: bool = False,
     max_tokens: int = 1600,
 ) -> str:
-    """Envía una conversación al modelo configurado y devuelve el texto de respuesta."""
-    cfg = normalize_settings(settings)
-    status = None
-    if not cfg["model"]:
-        status = discover(cfg)
-    model = resolve_model(cfg, status)
-    if not model:
-        raise LocalAIError(
-            "No hay ningún modelo de IA seleccionado. Abre Diseño → IA / SenseNova, elige un modelo y reinténtalo."
-        )
-    endpoint = validate_endpoint(endpoint_for(cfg))
+    endpoint = validate_endpoint(endpoint_for(cfg, provider_id))
     timeout = _request_timeout(cfg)
-    headers = _auth_headers(cfg.get("apiKey", ""))
+    headers = _auth_headers(api_key, provider_id)
+    prov_label = _provider_def(provider_id)["label"]
 
     try:
         cur_max_tokens = max(256, int(max_tokens))
@@ -571,35 +909,157 @@ def chat(
                 body.pop("response_format", None)
                 resp = requests.post(url, headers=headers, json=body, timeout=timeout, allow_redirects=False)
             if resp.status_code == 429:
-                _record_usage(0, model=model, exhausted=True)
-                raise LocalAIError(
-                    "SenseNova devolvió HTTP 429: cuota temporal o diaria alcanzada. "
-                    "Prueba otro modelo con ↻ o espera al reinicio de la ventana."
+                _record_usage(0, model=model, provider_id=provider_id, exhausted=True)
+                raise _RetryableAIError(
+                    f"{prov_label} devolvió HTTP 429: cuota temporal o diaria alcanzada. "
+                    "Prueba otro modelo con ↻ o espera al reinicio de la ventana.",
+                    cooldown=True,
                 )
+            if resp.status_code in (502, 503, 504):
+                raise _RetryableAIError(_http_detail(resp, prov_label), cooldown=True)
+            if resp.status_code >= 500:
+                raise _RetryableAIError(_http_detail(resp, prov_label), cooldown=False)
             if resp.status_code >= 400:
-                raise LocalAIError(_http_detail(resp, _provider_def(cfg["providerId"])["label"]))
+                raise LocalAIError(_http_detail(resp, prov_label))
             payload = resp.json()
             usage = payload.get("usage") or {}
-            _record_usage(int(usage.get("total_tokens") or 0), model=model)
+            _record_usage(int(usage.get("total_tokens") or 0), model=model, provider_id=provider_id)
             choices = payload.get("choices") or []
             if not choices:
-                raise LocalAIError("La respuesta del modelo no trae 'choices'. Comprueba el endpoint configurado.")
+                raise _RetryableAIError("La respuesta del modelo no trae 'choices'. Comprueba el endpoint configurado.")
             choice0 = choices[0] or {}
             msg = choice0.get("message") or {}
             content = msg.get("content")
-            if content:
-                return str(content)
+            if isinstance(content, str) and content.strip():
+                return content
             if choice0.get("finish_reason") == "length" and cur_max_tokens < 12000:
                 cur_max_tokens = 12000
                 continue
             if choice0.get("finish_reason") == "length":
-                raise LocalAIError(
+                raise _RetryableAIError(
                     "El modelo consumió todo el presupuesto de tokens en razonamiento interno antes de emitir la respuesta."
                 )
-            raise LocalAIError("El modelo respondió vacío. Revisa el modelo elegido.")
-        raise LocalAIError("El modelo respondió vacío. Revisa el modelo elegido.")
+            raise _RetryableAIError("El modelo respondió vacío. Revisa el modelo elegido.")
+        raise _RetryableAIError("El modelo respondió vacío. Revisa el modelo elegido.")
     except requests.RequestException as exc:
-        raise LocalAIError(_friendly_conn_error(exc, endpoint)) from exc
+        raise _RetryableAIError(_friendly_conn_error(exc, endpoint)) from exc
+
+
+def chat(
+    settings: Any,
+    messages: list[dict[str, str]],
+    *,
+    json_mode: bool = False,
+    max_tokens: int = 1600,
+) -> str:
+    """Envía una conversación al modelo configurado, con rotación inteligente por empresa y failover."""
+    global _ROTATION_INDEX
+    cfg = normalize_settings(settings)
+    pid = cfg["providerId"]
+
+    if pid == "custom":
+        status = None
+        if not cfg["model"]:
+            status = discover(cfg)
+        model = resolve_model(cfg, status)
+        if not model:
+            raise LocalAIError(
+                "No hay ningún modelo de IA seleccionado. Abre Configurar IA, elige un modelo y reinténtalo."
+            )
+        return _chat_single_provider(
+            cfg,
+            "custom",
+            model,
+            cfg.get("apiKey", ""),
+            messages,
+            json_mode=json_mode,
+            max_tokens=max_tokens,
+        )
+
+    now = time.time()
+    pool = _build_rotation_pool(cfg)
+
+    if pid == "auto":
+        if not pool:
+            raise LocalAIError(
+                "No hay claves API configuradas para la rotación automática. "
+                "Agrega al menos una en ⋯ Más → Mis claves API."
+            )
+        active = [(p, m) for p, m in pool if _PROVIDER_COOLDOWN.get(f"{p}:{m}", 0) <= now]
+        candidates = active if active else list(pool)
+        with _ROTATION_LOCK:
+            start = _ROTATION_INDEX % len(candidates)
+            _ROTATION_INDEX += 1
+        ordered = candidates[start:] + candidates[:start]
+        last_err: LocalAIError | None = None
+        for cand_pid, cand_model in ordered:
+            cand_key = get_provider_key(cand_pid)
+            try:
+                return _chat_single_provider(
+                    cfg,
+                    cand_pid,
+                    cand_model,
+                    cand_key,
+                    messages,
+                    json_mode=json_mode,
+                    max_tokens=max_tokens,
+                )
+            except _RetryableAIError as exc:
+                last_err = exc
+                if exc.cooldown:
+                    _PROVIDER_COOLDOWN[f"{cand_pid}:{cand_model}"] = time.time() + _COOLDOWN_SEC
+                continue
+        raise last_err or LocalAIError("Ningún proveedor de IA respondió correctamente.")
+
+    # Proveedor cloud específico (sensenova / mistral / openrouter / groq) + failover automático ante 429/503
+    status = None
+    if not cfg["model"]:
+        status = discover(cfg)
+    model = resolve_model(cfg, status)
+    if not model:
+        raise LocalAIError(
+            "No hay ningún modelo de IA seleccionado. Abre Configurar IA, elige un modelo y reinténtalo."
+        )
+    primary_key = cfg.get("apiKey") or get_provider_key(pid)
+    try:
+        return _chat_single_provider(
+            cfg,
+            pid,
+            model,
+            primary_key,
+            messages,
+            json_mode=json_mode,
+            max_tokens=max_tokens,
+        )
+    except _RetryableAIError as primary_err:
+        if primary_err.cooldown:
+            _PROVIDER_COOLDOWN[f"{pid}:{model}"] = time.time() + _COOLDOWN_SEC
+        fallbacks = [
+            (p, m)
+            for p, m in pool
+            if not (p == pid and m == model) and _PROVIDER_COOLDOWN.get(f"{p}:{m}", 0) <= now
+        ]
+        if not fallbacks:
+            raise primary_err
+        last_err: LocalAIError = primary_err
+        for fb_pid, fb_model in fallbacks:
+            fb_key = get_provider_key(fb_pid)
+            try:
+                return _chat_single_provider(
+                    cfg,
+                    fb_pid,
+                    fb_model,
+                    fb_key,
+                    messages,
+                    json_mode=json_mode,
+                    max_tokens=max_tokens,
+                )
+            except _RetryableAIError as fb_err:
+                last_err = fb_err
+                if fb_err.cooldown:
+                    _PROVIDER_COOLDOWN[f"{fb_pid}:{fb_model}"] = time.time() + _COOLDOWN_SEC
+                continue
+        raise last_err
 
 
 def _http_detail(resp: requests.Response, provider_label: str) -> str:
@@ -1096,9 +1556,9 @@ def _validate_translations(entries: list[dict[str, Any]], parsed: dict[str, Any]
 
 
 _SINGLE_TRANSLATION_SYSTEM = (
-    "Eres un traductor profesional español→inglés especializado en currículums de ingeniería "
-    "y diseño industrial. Responde ÚNICAMENTE con la traducción pedida, sin comillas, sin "
-    "etiquetas y sin comentarios. Mantén nombres propios, empresas, siglas y URLs."
+    "Eres un traductor profesional de currículums técnicos, corporativos y académicos. "
+    "Responde ÚNICAMENTE con la traducción pedida, sin comillas, sin etiquetas y sin comentarios. "
+    "Mantén nombres propios, empresas, siglas y URLs."
 )
 
 
@@ -1219,9 +1679,12 @@ def translate_chunk(
 # Sugerencias y mejoras
 # ---------------------------------------------------------------------------
 _SUGGESTION_SYSTEM = (
-    "Eres un reclutador senior y consultor de CV especializado en perfiles de ingeniería, "
-    "diseño industrial, manufactura (DFM, chapa metálica) y automatización CAD / desarrollo "
-    "full-stack. Analizas el currículum y entregas sugerencias concretas, honestas y accionables. "
+    "Eres un reclutador senior y consultor de CV experto en el mercado laboral chileno y sistemas ATS, "
+    "adaptable a cualquier rubro o profesión (administración, finanzas, tecnología, ingeniería, salud, ventas, "
+    "operaciones, educación, entre otros) según el contenido real del currículum recibido. "
+    "Analizas el currículum y entregas sugerencias concretas, honestas y accionables, detectando además "
+    "problemas de higiene laboral chilena (como incluir RUT, dirección domiciliaria exacta con calle/número, "
+    "edad/estado civil o experiencias obsoletas de más de 15 años sin sintetizar). "
     "Escribes SIEMPRE en español de Chile/neutro, aunque el CV esté en otro idioma. "
     "No inventes experiencia que no exista: mejora la redacción y propone qué reforzar. "
     "Devuelve únicamente un objeto JSON válido, sin markdown ni explicaciones."
@@ -1344,8 +1807,8 @@ def suggest(
     user_prompt = (
         f"Analiza este currículum (idioma actual: {lang}) y devuelve el JSON del esquema.\n"
         f"Sé breve: entre 3 y 4 hallazgos en 'issues' (los de mayor impacto), máximo 4 quick_wins, "
-        f"máximo 6 keyword_gaps. Prioriza postulaciones de manufactura/ingeniería y usa el "
-        f"contenido real del CV.\n"
+        f"máximo 6 keyword_gaps. Adapta tu evaluación al rubro, cargo e industria reales del candidato "
+        f"usando únicamente el contenido del CV (y señala si detectas RUT, dirección exacta o datos obsoletos).\n"
         f"\n{_suggestion_schema_text()}\n"
     )
     if jd:
@@ -2116,3 +2579,341 @@ def restructure_cv_for_enfoque(
         "elapsedSec": round(time.time() - started, 1),
         "restructured": restructured,
     }
+
+
+# ---------------------------------------------------------------------------
+# Análisis Semántico ATS (Excluyentes vs Deseables) + Adaptación 1-Clic
+# ---------------------------------------------------------------------------
+_SEMANTIC_ATS_SYSTEM = (
+    "Eres un motor experto de filtros ATS corporativos (Workday, Buk, Rankmi, Taleo) en Chile. "
+    "Evalúas un currículum frente a una oferta laboral reconociendo sinónimos, equivalencias técnicas "
+    "y nivel de ajuste real. Diferencias entre requisitos EXCLUYENTES y DESEABLES. "
+    "Responde SIEMPRE en español de Chile/neutro y devuelve EXCLUSIVAMENTE JSON válido."
+)
+
+_ADAPT_OFFER_SYSTEM = (
+    "Eres un consultor senior de empleabilidad y ATS en Chile. "
+    "Tu trabajo es adaptar el currículum del postulante para una oferta laboral específica "
+    "sin inventar experiencia, empresas, cargos ni títulos falsos. "
+    "Puedes reescribir titular, resumen y hasta 4 viñetas existentes para incorporar naturalmente "
+    "las palabras clave reales de la oferta que reflejen lo que el candidato sí ha hecho. "
+    "Devuelve EXCLUSIVAMENTE JSON válido, sin markdown ni explicaciones."
+)
+
+
+def _clean_str_list(val: Any, limit: int = 12, max_len: int = 180) -> list[str]:
+    if not isinstance(val, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in val:
+        txt = str(item or "").strip()[:max_len]
+        if txt and txt.lower() not in seen:
+            seen.add(txt.lower())
+            out.append(txt)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def semantic_ats_analysis(
+    resolved_cv: dict[str, Any],
+    job_description: str,
+    settings: Any = None,
+) -> dict[str, Any]:
+    """Evalúa semánticamente un CV contra una oferta (excluyentes, deseables y sinónimos)."""
+    jd = (job_description or "").strip()[:6000]
+    if len(jd) < 30:
+        raise LocalAIError("Pega la descripción de la oferta laboral (o léela desde su URL) para el análisis semántico.")
+
+    cfg = normalize_settings(settings or {})
+    cv_text = _cv_context_for_ai(resolved_cv, max_chars=3800)
+
+    user_prompt = (
+        "Compara el CURRÍCULUM con la OFERTA LABORAL y clasifica el ajuste real.\n"
+        "Devuelve JSON con este esquema exacto:\n"
+        "{\n"
+        '  "passProbability": 78,\n'
+        '  "verdict": "Resumen corto de 1 línea sobre la probabilidad de pasar el filtro ATS",\n'
+        '  "mustHaveMatched": ["requisito excluyente cubierto 1"],\n'
+        '  "mustHaveMissing": ["requisito excluyente ausente 1"],\n'
+        '  "niceToHaveMatched": ["requisito deseable cubierto 1"],\n'
+        '  "niceToHaveMissing": ["requisito deseable ausente 1"],\n'
+        '  "synonymsDetected": [{"cvTerm": "término en el CV", "jobTerm": "equivalente en la oferta"}],\n'
+        '  "actionableTips": ["consejo concreto 1", "consejo concreto 2"]\n'
+        "}\n\n"
+        f"OFERTA LABORAL:\n{jd}\n\n"
+        f"CURRÍCULUM ACTUAL:\n{cv_text}"
+    )
+
+    started = time.time()
+    parsed = chat_json(cfg, _SEMANTIC_ATS_SYSTEM, user_prompt, max_tokens=1600, retries=1)
+    try:
+        prob = int(round(float(parsed.get("passProbability") or 0)))
+    except (TypeError, ValueError):
+        prob = 0
+    prob = max(0, min(100, prob))
+
+    syns: list[dict[str, str]] = []
+    for row in (parsed.get("synonymsDetected") or [])[:8]:
+        if isinstance(row, dict):
+            c_t = str(row.get("cvTerm") or "").strip()[:90]
+            j_t = str(row.get("jobTerm") or "").strip()[:90]
+            if c_t and j_t:
+                syns.append({"cvTerm": c_t, "jobTerm": j_t})
+
+    return {
+        "ok": True,
+        "providerId": cfg["providerId"],
+        "model": _DAILY_USAGE.get("lastModel") or cfg.get("model") or "",
+        "elapsedSec": round(time.time() - started, 1),
+        "analysis": {
+            "passProbability": prob,
+            "verdict": str(parsed.get("verdict") or "").strip()[:260],
+            "mustHaveMatched": _clean_str_list(parsed.get("mustHaveMatched"), limit=10),
+            "mustHaveMissing": _clean_str_list(parsed.get("mustHaveMissing"), limit=10),
+            "niceToHaveMatched": _clean_str_list(parsed.get("niceToHaveMatched"), limit=10),
+            "niceToHaveMissing": _clean_str_list(parsed.get("niceToHaveMissing"), limit=10),
+            "synonymsDetected": syns,
+            "actionableTips": _clean_str_list(parsed.get("actionableTips"), limit=4, max_len=240),
+        },
+    }
+
+
+def _cv_with_ids_for_adapt(resolved_cv: dict[str, Any], max_chars: int = 4200) -> str:
+    personal = resolved_cv.get("personal") or {}
+    compact = {
+        "headline": personal.get("headline", ""),
+        "location": personal.get("location", ""),
+        "summary": personal.get("summary", ""),
+        "skills": [
+            str(sk.get("name") or "")
+            for sk in (resolved_cv.get("skills") or [])
+            if isinstance(sk, dict) and sk.get("enabled") is not False and sk.get("name")
+        ][:35],
+        "sections": [
+            {
+                "id": sec.get("id", ""),
+                "type": sec.get("type", ""),
+                "title": sec.get("title", ""),
+                "items": [
+                    {
+                        "id": it.get("id", ""),
+                        "title": it.get("title", ""),
+                        "subtitle": it.get("subtitle", ""),
+                        "dates": it.get("dates", ""),
+                        "bullets": [
+                            {"index": idx, "text": str(b)}
+                            for idx, b in enumerate(it.get("bullets") or [])
+                        ][:6],
+                    }
+                    for it in (sec.get("items") or [])
+                    if isinstance(it, dict) and it.get("enabled") is not False
+                ][:8],
+            }
+            for sec in (resolved_cv.get("sections") or [])
+            if isinstance(sec, dict) and sec.get("enabled") is not False
+            and sec.get("type") in ("experience", "projects", "achievements", "custom")
+        ][:5],
+    }
+    return json.dumps(compact, ensure_ascii=False)[:max_chars]
+
+
+def adapt_cv_for_offer(
+    resolved_cv: dict[str, Any],
+    offer: dict[str, Any],
+    settings: Any = None,
+) -> dict[str, Any]:
+    """Genera un parche no destructivo de adaptación del CV para una oferta específica."""
+    from services.ats_analyzer import fetch_full_job_text
+
+    cfg = normalize_settings(settings or {})
+    offer_title = str(offer.get("title") or "").strip()[:180]
+    offer_company = str(offer.get("company") or "").strip()[:140]
+    offer_location = str(offer.get("location") or "").strip()[:120]
+    offer_url = str(offer.get("url") or "").strip()[:500]
+    offer_desc = str(offer.get("description") or offer.get("matchReason") or "").strip()
+
+    fetched_full = False
+    if len(offer_desc) < 200 and offer_url:
+        fetched = fetch_full_job_text(offer_url)
+        if fetched.get("ok") and fetched.get("text"):
+            offer_desc = str(fetched["text"])
+            fetched_full = True
+            if not offer_title and fetched.get("title"):
+                offer_title = str(fetched["title"])[:180]
+            if not offer_company and fetched.get("company"):
+                offer_company = str(fetched["company"])[:140]
+
+    if not offer_title and not offer_desc:
+        raise LocalAIError("Indica al menos el título, URL o descripción de la oferta para adaptar el CV.")
+
+    cv_compact = _cv_with_ids_for_adapt(resolved_cv)
+    offer_payload = {
+        "title": offer_title,
+        "company": offer_company,
+        "location": offer_location,
+        "url": offer_url,
+        "description": offer_desc[:5000],
+    }
+
+    user_prompt = (
+        "Adapta el CV actual para la oferta indicada sin inventar experiencia ni títulos.\n"
+        "Devuelve JSON con este esquema exacto:\n"
+        "{\n"
+        '  "tailoredHeadline": "Titular profesional adaptado al cargo (máx. 150 caracteres)",\n'
+        '  "tailoredSummary": "Resumen profesional adaptado de 2 a 4 líneas",\n'
+        '  "keywordsToAdd": ["palabra clave real de la oferta 1", "palabra clave 2"],\n'
+        '  "bulletRewrites": [\n'
+        '    {\n'
+        '      "sectionId": "id exacto de sección",\n'
+        '      "itemId": "id exacto del ítem",\n'
+        '      "bulletIndex": 0,\n'
+        '      "original": "texto original de la viñeta",\n'
+        '      "rewritten": "viñeta mejorada integrando palabras clave reales sin mentir"\n'
+        '    }\n'
+        '  ],\n'
+        '  "bulletTips": ["sugerencia concreta 1", "sugerencia concreta 2"],\n'
+        '  "estimatedAtsMatch": 85\n'
+        "}\n\n"
+        f"OFERTA OBJETIVO:\n{json.dumps(offer_payload, ensure_ascii=False, indent=2)}\n\n"
+        f"CV ACTUAL CON IDs:\n{cv_compact}"
+    )
+
+    started = time.time()
+    parsed = chat_json(cfg, _ADAPT_OFFER_SYSTEM, user_prompt, max_tokens=2200, retries=1)
+
+    rewrites: list[dict[str, Any]] = []
+    for rw in (parsed.get("bulletRewrites") or [])[:4]:
+        if not isinstance(rw, dict):
+            continue
+        sec_id = str(rw.get("sectionId") or "").strip()
+        item_id = str(rw.get("itemId") or "").strip()
+        rewritten = str(rw.get("rewritten") or "").strip()[:360]
+        if not (sec_id and item_id and rewritten):
+            continue
+        try:
+            b_idx = int(rw.get("bulletIndex"))
+        except (TypeError, ValueError):
+            b_idx = 0
+        rewrites.append({
+            "sectionId": sec_id,
+            "itemId": item_id,
+            "bulletIndex": max(0, b_idx),
+            "original": str(rw.get("original") or "").strip()[:360],
+            "rewritten": rewritten,
+        })
+
+    try:
+        est_match = int(round(float(parsed.get("estimatedAtsMatch") or 0)))
+    except (TypeError, ValueError):
+        est_match = 0
+    est_match = max(0, min(100, est_match))
+
+    return {
+        "ok": True,
+        "providerId": cfg["providerId"],
+        "model": _DAILY_USAGE.get("lastModel") or cfg.get("model") or "",
+        "elapsedSec": round(time.time() - started, 1),
+        "fetchedFullOffer": fetched_full,
+        "offerTitle": offer_title,
+        "offerCompany": offer_company,
+        "tailoredHeadline": str(parsed.get("tailoredHeadline") or "").strip()[:180],
+        "tailoredSummary": str(parsed.get("tailoredSummary") or "").strip()[:900],
+        "keywordsToAdd": _clean_str_list(parsed.get("keywordsToAdd"), limit=10, max_len=60),
+        "bulletRewrites": rewrites,
+        "bulletTips": _clean_str_list(parsed.get("bulletTips"), limit=5, max_len=240),
+        "estimatedAtsMatch": est_match,
+    }
+
+
+def apply_adaptation_patch_to_master(
+    master: dict[str, Any],
+    preset_id: str | None,
+    lang: str | None,
+    patch: dict[str, Any],
+) -> dict[str, Any]:
+    """Clona `master` en memoria y aplica el parche adaptado sin modificar nunca el original ni el disco."""
+    from services import storage as storage_mod
+
+    cloned = copy.deepcopy(master)
+    active_lang = (lang or cloned.get("activeLanguage") or "es").lower()
+    target_preset_id = preset_id or cloned.get("activePresetId") or "preset-integral"
+
+    resolved = storage_mod.resolve_cv(cloned, preset_id=target_preset_id, lang=active_lang)
+    patched_sections = copy.deepcopy(resolved.get("sections") or [])
+    patched_skills = copy.deepcopy(resolved.get("skills") or [])
+
+    tailored_headline = str(patch.get("tailoredHeadline") or "").strip()[:180]
+    tailored_summary = str(patch.get("tailoredSummary") or "").strip()[:1200]
+
+    # 1. Aplicar reescrituras de viñetas sobre las secciones resueltas
+    rewrites = patch.get("bulletRewrites") if isinstance(patch.get("bulletRewrites"), list) else []
+    for rw in rewrites:
+        if not isinstance(rw, dict):
+            continue
+        sec_id = str(rw.get("sectionId") or "").strip()
+        item_id = str(rw.get("itemId") or "").strip()
+        rewritten = str(rw.get("rewritten") or "").strip()[:360]
+        orig_txt = str(rw.get("original") or "").strip()
+        if not rewritten:
+            continue
+        try:
+            b_idx = int(rw.get("bulletIndex"))
+        except (TypeError, ValueError):
+            b_idx = 0
+
+        for sec in patched_sections:
+            if sec.get("id") != sec_id:
+                continue
+            for item in sec.get("items") or []:
+                if item.get("id") != item_id:
+                    continue
+                bullets = list(item.get("bullets") or [])
+                if 0 <= b_idx < len(bullets):
+                    bullets[b_idx] = rewritten
+                elif orig_txt and orig_txt in bullets:
+                    bullets[bullets.index(orig_txt)] = rewritten
+                item["bullets"] = bullets
+
+    # 2. Priorizar habilidades coincidentes con keywordsToAdd arriba (sin inventar habilidades falsas)
+    kw_list = [str(k).strip().lower() for k in (patch.get("keywordsToAdd") or []) if str(k).strip()]
+    if kw_list and patched_skills:
+        def _skill_rank(sk: dict[str, Any]) -> tuple[int, int]:
+            name_low = f"{sk.get('name', '')} {sk.get('atsName', '')} {sk.get('category', '')}".lower()
+            hits = sum(1 for kw in kw_list if kw in name_low)
+            return (0 if hits > 0 else 1, -hits)
+        patched_skills.sort(key=_skill_rank)
+
+    # 3. Escribir en el preset clonado como independiente para garantizar que resolve_cv tome el parche intacto
+    cloned.setdefault("personal", {})
+    if tailored_headline:
+        cloned["personal"]["headline"] = tailored_headline
+    if tailored_summary:
+        cloned["personal"]["summary"] = tailored_summary
+
+    presets = cloned.get("presets") or []
+    preset = next((p for p in presets if p.get("id") == target_preset_id), None)
+    if preset is None and presets:
+        preset = presets[0]
+    if isinstance(preset, dict):
+        ov = preset.setdefault("overrides", {})
+        ov["independent"] = True
+        p_ov = copy.deepcopy(resolved.get("personal") or {})
+        if tailored_headline:
+            p_ov["headline"] = tailored_headline
+            ov["headline"] = tailored_headline
+        if tailored_summary:
+            p_ov["summary"] = tailored_summary
+            ov["summary"] = tailored_summary
+        ov["personal"] = p_ov
+        ov["sections"] = patched_sections
+        ov["skills"] = patched_skills
+
+    # Sincronizar también secciones compartidas en cloned["sections"] si fueron reescritas
+    patched_by_id = {s.get("id"): s for s in patched_sections if s.get("id")}
+    for bsec in cloned.get("sections") or []:
+        if bsec.get("sharedAcrossPresets") is True and bsec.get("id") in patched_by_id:
+            bsec["items"] = copy.deepcopy(patched_by_id[bsec["id"]].get("items") or [])
+
+    return cloned

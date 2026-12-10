@@ -54,40 +54,46 @@ def test_stage_and_apply_update_preserves_data_and_env(tmp_path: Path):
 
 def test_access_tiers_without_hardcoded_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     # Sin variables ni .env -> Tier 3 (cero claves)
-    for var in ("SENSENOVA_API_KEY", "GEMINI_API_KEY", "TAVILY_API_KEY", "JOB_SEARCH_PASSWORD"):
+    for var in ("SENSENOVA_API_KEY", "MISTRAL_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "TAVILY_API_KEY", "JOB_SEARCH_PASSWORD"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(local_ai, "_candidate_dotenv_paths", lambda: [tmp_path / "missing.env"])
 
     assert local_ai.get_sensenova_key() == ""
     assert job_search.is_job_search_configured() is False
-    assert job_search.verify_job_search_password("8554") is False
-    assert local_ai.get_access_tier_status() == {
-        "tier": "tier3",
-        "hasSenseNova": False,
-        "hasJobSearch": False,
-    }
+    tier3 = local_ai.get_access_tier_status()
+    assert tier3["tier"] == "tier3"
+    assert tier3["hasSenseNova"] is False
+    assert tier3["hasMistral"] is False
+    assert tier3["hasJobSearch"] is False
 
-    # Tier 2: solo SenseNova en .env externo
+    # Tier 2 (Media): SenseNova + Mistral en .env externo
     env_file = tmp_path / ".env"
-    env_file.write_text("SENSENOVA_API_KEY=test-sn-key\n", encoding="utf-8")
+    env_file.write_text("SENSENOVA_API_KEY=test-sn-key\nMISTRAL_API_KEY=test-ms-key\n", encoding="utf-8")
     monkeypatch.setattr(local_ai, "_candidate_dotenv_paths", lambda: [env_file])
 
     assert local_ai.get_sensenova_key() == "test-sn-key"
+    assert local_ai.get_mistral_key() == "test-ms-key"
     assert job_search.is_job_search_configured() is False
-    assert local_ai.get_access_tier_status()["tier"] == "tier2"
+    tier2 = local_ai.get_access_tier_status()
+    assert tier2["tier"] == "tier2"
+    assert tier2["hasSenseNova"] is True
+    assert tier2["hasMistral"] is True
+    assert tier2["hasJobSearch"] is False
 
-    # Tier 1: todas las claves + PIN
+    # Tier 1 (Full): Gemini + Multi-IA (sin requerir contraseña 8554)
     env_file.write_text(
         "SENSENOVA_API_KEY=test-sn-key\n"
+        "MISTRAL_API_KEY=test-ms-key\n"
+        "OPENROUTER_API_KEY=test-or-key\n"
         "GEMINI_API_KEY=test-gem-key\n"
-        "TAVILY_API_KEY=test-tv-key\n"
-        "JOB_SEARCH_PASSWORD=9999\n",
+        "TAVILY_API_KEY=test-tv-key\n",
         encoding="utf-8",
     )
     assert job_search.is_job_search_configured() is True
-    assert job_search.verify_job_search_password("9999") is True
-    assert job_search.verify_job_search_password("8554") is False
-    assert local_ai.get_access_tier_status()["tier"] == "tier1"
+    tier1 = local_ai.get_access_tier_status()
+    assert tier1["tier"] == "tier1"
+    assert tier1["hasOpenRouter"] is True
+    assert tier1["hasJobSearch"] is True
 
 
 def test_api_update_status_endpoint(monkeypatch: pytest.MonkeyPatch):

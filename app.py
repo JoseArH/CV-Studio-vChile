@@ -19,7 +19,7 @@ import webbrowser
 
 try:
     from flask import Flask, Response, jsonify, render_template, request
-    from services.ats_analyzer import audit_pdf_ats, match_job_description
+    from services.ats_analyzer import audit_pdf_ats, fetch_full_job_text, match_job_description
     from services.image_processor import (
         inspect_photo,
         render_cropped_data_uri,
@@ -39,7 +39,7 @@ except ModuleNotFoundError:
     if not ensure_runtime_dependencies(quiet=False):
         raise
     from flask import Flask, Response, jsonify, render_template, request
-    from services.ats_analyzer import audit_pdf_ats, match_job_description
+    from services.ats_analyzer import audit_pdf_ats, fetch_full_job_text, match_job_description
     from services.image_processor import (
         inspect_photo,
         render_cropped_data_uri,
@@ -55,15 +55,20 @@ except ModuleNotFoundError:
     )
 from services.local_ai import (
     LocalAIError,
+    adapt_cv_for_offer,
+    apply_adaptation_patch_to_master,
     build_translation_plan,
     clear_model_cache,
     discover as discover_local_ai,
     extract_text_from_document,
     generate_enfoque_questions,
     get_access_tier_status,
+    get_byok_key_status,
     normalize_settings as normalize_ai_settings,
     parse_cv_from_text,
     restructure_cv_for_enfoque,
+    save_byok_keys,
+    semantic_ats_analysis,
     suggest as suggest_with_local_ai,
     test_connection as test_local_ai,
     translate_chunk,
@@ -82,8 +87,21 @@ from services.job_search import (
     get_gemini_usage_stats,
     is_job_search_configured,
     list_gemini_models,
+    run_regional_radar,
     search_jobs_chile,
     verify_job_search_password,
+)
+from services.career_hub import (
+    compare_offers,
+    delete_application,
+    generate_application_kit,
+    generate_interview_prep,
+    get_applications_summary,
+    get_chile_timing_status,
+    get_corporate_boards,
+    set_daily_goal,
+    update_application,
+    upsert_application,
 )
 from services.device_id import get_device_code
 from services.updater import (
@@ -127,13 +145,14 @@ def shutdown_server(close_app_windows: bool = False) -> None:
             tray.stop()
         except Exception:
             pass
-    if close_app_windows:
-        try:
-            from services.browser_opener import close_cv_studio_app_windows
+    try:
+        from services.browser_opener import capture_cv_studio_window_state, close_cv_studio_app_windows
 
+        capture_cv_studio_window_state()
+        if close_app_windows:
             close_cv_studio_app_windows()
-        except Exception:
-            pass
+    except Exception:
+        pass
     os._exit(0)
 
 
@@ -440,6 +459,30 @@ def api_ai_test():
         return jsonify({"error": f"Error inesperado al probar la IA local: {exc}"}), 500
 
 
+@app.get("/api/ai/keys")
+def api_ai_keys_get():
+    return jsonify({
+        "ok": True,
+        "keys": get_byok_key_status(),
+        "accessTier": get_access_tier_status(),
+    })
+
+
+@app.post("/api/ai/keys")
+def api_ai_keys_save():
+    body = request.get_json(silent=True) or {}
+    raw_keys = body.get("keys") if isinstance(body.get("keys"), dict) else {}
+    try:
+        updated = save_byok_keys(raw_keys)
+        return jsonify({
+            "ok": True,
+            "keys": updated,
+            "accessTier": get_access_tier_status(),
+        })
+    except Exception as exc:
+        return jsonify({"error": f"No se pudieron guardar las claves API: {exc}"}), 500
+
+
 @app.post("/api/ai/translate/plan")
 def api_ai_translate_plan():
     body = request.get_json(silent=True) or {}
@@ -714,6 +757,8 @@ def api_ai_recommendation_pdf():
 def api_jobs_models():
     refresh = request.args.get("refresh") == "1"
     return jsonify({
+        "configured": is_job_search_configured(),
+        "accessTier": get_access_tier_status(),
         "models": list_gemini_models(force_refresh=refresh),
         "defaultModel": DEFAULT_GEMINI_MODEL,
         "usage": get_gemini_usage_stats(),
@@ -724,11 +769,8 @@ def api_jobs_models():
 def api_jobs_unlock():
     if not is_job_search_configured():
         return jsonify({
-            "error": "El Mapeo Laboral requiere claves de acceso Nivel 1 configuradas en tu archivo .env."
+            "error": "El Mapeo Laboral requiere una clave gratuita de Google Gemini (ingrésala en ⋯ Más → Mis claves API o usa un activador Full)."
         }), 403
-    body = request.get_json(silent=True) or {}
-    if not verify_job_search_password(body.get("pin")):
-        return jsonify({"error": "Contraseña incorrecta."}), 401
     return jsonify({"ok": True})
 
 
@@ -779,9 +821,9 @@ def api_update_apply():
 
 @app.post("/api/jobs/search")
 def api_jobs_search():
+    if not is_job_search_configured():
+        return jsonify({"error": "Configura tu clave gratuita de Google Gemini en ⋯ Más → Mis claves API para usar el Mapeo Laboral."}), 403
     body = request.get_json(silent=True) or {}
-    if not verify_job_search_password(body.get("pin")):
-        return jsonify({"error": "Contraseña incorrecta o no autorizada."}), 401
     master = _master_from_body(body)
     preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
     lang = body.get("lang") or master.get("activeLanguage") or "es"
@@ -798,9 +840,9 @@ def api_jobs_search():
 
 @app.post("/api/jobs/adapt-preview")
 def api_jobs_adapt_preview():
+    if not is_job_search_configured():
+        return jsonify({"error": "Configura tu clave gratuita de Google Gemini en ⋯ Más → Mis claves API."}), 403
     body = request.get_json(silent=True) or {}
-    if not verify_job_search_password(body.get("pin")):
-        return jsonify({"error": "Contraseña incorrecta o no autorizada."}), 401
     master = _master_from_body(body)
     preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
     lang = body.get("lang") or master.get("activeLanguage") or "es"
@@ -808,29 +850,32 @@ def api_jobs_adapt_preview():
     job = body.get("job") if isinstance(body.get("job"), dict) else {}
     if not job.get("title"):
         return jsonify({"error": "Falta la información de la oferta."}), 400
+    ai_cfg = _ai_settings_from_body(body)
     gemini_model = str(body.get("geminiModel") or DEFAULT_GEMINI_MODEL)
     try:
-        return jsonify(adapt_cv_for_job_preview(resolved, job, gemini_model=gemini_model))
-    except JobSearchError as exc:
-        return jsonify({"error": str(exc)}), 502
+        return jsonify(adapt_cv_for_offer(resolved, job, settings=ai_cfg))
+    except LocalAIError:
+        try:
+            return jsonify(adapt_cv_for_job_preview(resolved, job, gemini_model=gemini_model))
+        except JobSearchError as exc:
+            return jsonify({"error": str(exc)}), 502
     except Exception as exc:
         return jsonify({"error": f"Error inesperado al adaptar CV: {exc}"}), 500
 
 
 @app.get("/api/jobs/geocode")
 def api_jobs_geocode():
-    pin = request.args.get("pin") or ""
-    if not verify_job_search_password(pin):
-        return jsonify({"error": "Contraseña incorrecta o no autorizada."}), 401
+    if not is_job_search_configured():
+        return jsonify({"error": "Configura tu clave gratuita de Google Gemini en ⋯ Más → Mis claves API."}), 403
     q = str(request.args.get("q") or "").strip()
     return jsonify({"results": geocode_address_chile(q, limit=5)})
 
 
 @app.post("/api/jobs/keywords")
 def api_jobs_keywords():
+    if not is_job_search_configured():
+        return jsonify({"error": "Configura tu clave gratuita de Google Gemini en ⋯ Más → Mis claves API."}), 403
     body = request.get_json(silent=True) or {}
-    if not verify_job_search_password(body.get("pin")):
-        return jsonify({"error": "Contraseña incorrecta o no autorizada."}), 401
     master = _master_from_body(body)
     preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
     lang = body.get("lang") or master.get("activeLanguage") or "es"
@@ -874,6 +919,216 @@ def api_ats_audit():
         return jsonify({"error": f"No se pudo auditar el PDF ATS: {exc}"}), 500
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@app.post("/api/offer/fetch-url")
+def api_offer_fetch_url():
+    body = request.get_json(silent=True) or {}
+    url = str(body.get("url") or "").strip()
+    return jsonify(fetch_full_job_text(url))
+
+
+@app.post("/api/ats-semantic")
+def api_ats_semantic():
+    body = request.get_json(silent=True) or {}
+    master = _master_from_body(body)
+    preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
+    lang = body.get("lang") or master.get("activeLanguage") or "es"
+    resolved = resolve_cv(master, preset_id=preset_id, lang=lang)
+    ai_cfg = _ai_settings_from_body(body)
+
+    job_desc = str(body.get("jobDescription") or "").strip()
+    offer_url = str(body.get("url") or "").strip()
+    fetched_meta = None
+    if len(job_desc) < 40 and offer_url:
+        fetched = fetch_full_job_text(offer_url)
+        if fetched.get("ok") and fetched.get("text"):
+            job_desc = str(fetched["text"])
+            fetched_meta = {"title": fetched.get("title", ""), "company": fetched.get("company", "")}
+
+    try:
+        res = semantic_ats_analysis(resolved, job_desc, settings=ai_cfg)
+        if fetched_meta:
+            res["fetchedOffer"] = fetched_meta
+            res["fetchedText"] = job_desc
+        return jsonify(res)
+    except LocalAIError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": f"Error en análisis semántico ATS: {exc}"}), 500
+
+
+@app.post("/api/offer/adapt")
+def api_offer_adapt():
+    body = request.get_json(silent=True) or {}
+    master = _master_from_body(body)
+    preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
+    lang = body.get("lang") or master.get("activeLanguage") or "es"
+    resolved = resolve_cv(master, preset_id=preset_id, lang=lang)
+    ai_cfg = _ai_settings_from_body(body)
+    offer = body.get("offer") if isinstance(body.get("offer"), dict) else {}
+    try:
+        return jsonify(adapt_cv_for_offer(resolved, offer, settings=ai_cfg))
+    except LocalAIError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": f"Error al adaptar el CV para la oferta: {exc}"}), 500
+
+
+@app.post("/api/offer/adapt-pdf")
+def api_offer_adapt_pdf():
+    body = request.get_json(silent=True) or {}
+    master = _master_from_body(body)
+    structure_errors = validate_master_structure(master)
+    if structure_errors:
+        return jsonify({"error": "El CV tiene datos con una estructura inválida.", "details": structure_errors}), 422
+
+    preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
+    lang = body.get("lang") or master.get("activeLanguage") or "es"
+    patch = body.get("patch") if isinstance(body.get("patch"), dict) else {}
+
+    patched_master = apply_adaptation_patch_to_master(master, preset_id, lang, patch)
+    resolved = resolve_cv(patched_master, preset_id=preset_id, lang=lang)
+    person_slug = _slugify_person_name((resolved.get("personal") or {}).get("fullName", ""))
+    target_tag = str(body.get("offerCompany") or body.get("offerTitle") or "Oferta").strip()
+    target_slug = _slugify_person_name(target_tag) if target_tag else "Oferta"
+    suffix = f"_{lang.upper()}" if str(lang).lower() != "es" else ""
+    filename = f"CV_ATS_{person_slug}_{target_slug}{suffix}.pdf"
+
+    token = _put_temp_state(patched_master)
+    base_url = request.host_url.rstrip("/")
+    ats_url = f"{base_url}/print/ats?preset={preset_id}&lang={lang}&token={token}"
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="cv_adapt_pdf_"))
+    try:
+        raw_pdf = tmp_dir / "adapt_raw.pdf"
+        final_pdf = tmp_dir / "adapt_final.pdf"
+        render_url_to_pdf(ats_url, raw_pdf)
+        postprocess_pdf(
+            raw_pdf,
+            final_pdf,
+            metadata={
+                "title": f"CV ATS — {(resolved.get('personal') or {}).get('fullName', '')}",
+                "author": (resolved.get("personal") or {}).get("fullName", ""),
+                "subject": f"CV adaptado para {target_tag}",
+                "keywords": ", ".join((patch.get("keywordsToAdd") or [])[:10]),
+            },
+        )
+        pdf_bytes = final_pdf.read_bytes()
+        return Response(
+            pdf_bytes,
+            mimetype="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except Exception as exc:
+        return jsonify({"error": f"No se pudo generar el PDF ATS adaptado: {exc}"}), 500
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Central de Empleo (P4 CRM, P5 Timing, P6 Bolsas, P7 Radar, P9 Kit/Entrevista/Comparador)
+# ---------------------------------------------------------------------------
+@app.get("/api/career/timing")
+def api_career_timing():
+    return jsonify({"ok": True, **get_chile_timing_status()})
+
+
+@app.get("/api/applications")
+def api_applications_list():
+    summary = get_applications_summary()
+    return jsonify({"ok": True, **summary, "timing": get_chile_timing_status()})
+
+
+@app.post("/api/applications")
+def api_applications_upsert():
+    body = request.get_json(silent=True) or {}
+    item = upsert_application(body)
+    return jsonify({"ok": True, "item": item, **get_applications_summary()})
+
+
+@app.patch("/api/applications/<app_id>")
+def api_applications_patch(app_id: str):
+    body = request.get_json(silent=True) or {}
+    updated = update_application(app_id, body)
+    if updated is None:
+        return jsonify({"error": "Postulación no encontrada."}), 404
+    return jsonify({"ok": True, "item": updated, **get_applications_summary()})
+
+
+@app.delete("/api/applications/<app_id>")
+def api_applications_delete(app_id: str):
+    if not delete_application(app_id):
+        return jsonify({"error": "Postulación no encontrada."}), 404
+    return jsonify({"ok": True, **get_applications_summary()})
+
+
+@app.post("/api/applications/goal")
+def api_applications_goal():
+    body = request.get_json(silent=True) or {}
+    return jsonify({"ok": True, **set_daily_goal(body.get("dailyGoal") or 10)})
+
+
+@app.get("/api/career/boards")
+def api_career_boards():
+    kw = str(request.args.get("q") or "").strip()
+    return jsonify({"ok": True, **get_corporate_boards(keyword=kw)})
+
+
+@app.post("/api/career/radar")
+def api_career_radar():
+    body = request.get_json(silent=True) or {}
+    master = _master_from_body(body)
+    preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
+    lang = body.get("lang") or master.get("activeLanguage") or "es"
+    resolved = resolve_cv(master, preset_id=preset_id, lang=lang)
+    kws = body.get("keywords") if isinstance(body.get("keywords"), list) else None
+    home_loc = str(body.get("homeLocation") or "").strip()
+    try:
+        return jsonify(run_regional_radar(resolved, keywords=kws, home_location=home_loc))
+    except Exception as exc:
+        return jsonify({"error": f"Error al ejecutar radar regional: {exc}"}), 500
+
+
+@app.post("/api/career/compare")
+def api_career_compare():
+    body = request.get_json(silent=True) or {}
+    offers = body.get("offers") if isinstance(body.get("offers"), list) else []
+    return jsonify({"ok": True, **compare_offers(offers)})
+
+
+@app.post("/api/career/kit")
+def api_career_kit():
+    body = request.get_json(silent=True) or {}
+    master = _master_from_body(body)
+    preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
+    lang = body.get("lang") or master.get("activeLanguage") or "es"
+    resolved = resolve_cv(master, preset_id=preset_id, lang=lang)
+    ai_cfg = _ai_settings_from_body(body)
+    offer = body.get("offer") if isinstance(body.get("offer"), dict) else {}
+    try:
+        return jsonify(generate_application_kit(resolved, offer, settings=ai_cfg))
+    except LocalAIError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": f"Error al generar kit de postulación: {exc}"}), 500
+
+
+@app.post("/api/career/interview-prep")
+def api_career_interview_prep():
+    body = request.get_json(silent=True) or {}
+    master = _master_from_body(body)
+    preset_id = body.get("presetId") or master.get("activePresetId") or "preset-integral"
+    lang = body.get("lang") or master.get("activeLanguage") or "es"
+    resolved = resolve_cv(master, preset_id=preset_id, lang=lang)
+    ai_cfg = _ai_settings_from_body(body)
+    offer = body.get("offer") if isinstance(body.get("offer"), dict) else {}
+    try:
+        return jsonify(generate_interview_prep(resolved, offer, settings=ai_cfg))
+    except LocalAIError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": f"Error al preparar entrevista: {exc}"}), 500
 
 
 @app.post("/api/import/xlsx")
@@ -1021,6 +1276,17 @@ def _open_url_in_default_browser(url: str) -> None:
     open_url_in_default_browser(url)
 
 
+@app.post("/api/window-state")
+def api_capture_window_state():
+    try:
+        from services.browser_opener import capture_cv_studio_window_state
+
+        captured = capture_cv_studio_window_state()
+        return jsonify({"ok": True, "state": captured})
+    except Exception:
+        return jsonify({"ok": False})
+
+
 @app.post("/api/open-url")
 def api_open_url():
     """Abre un enlace externo (ej. oferta laboral) en el navegador por defecto de Windows."""
@@ -1083,21 +1349,40 @@ def _open_app_window(url: str, on_close_exit: bool = False) -> None:
         return
     profile = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "CVStudio" / "window-profile"
     profile.mkdir(parents=True, exist_ok=True)
+    saved_win = None
+    try:
+        from services.browser_opener import apply_saved_window_state, capture_cv_studio_window_state, load_window_state
+
+        saved_win = load_window_state()
+    except Exception:
+        saved_win = None
+
     cmd = [
         browser,
         f"--app={url}",
         f"--user-data-dir={profile}",
-        "--window-size=1440,900",
+    ]
+    if saved_win:
+        if saved_win.get("maximized"):
+            cmd.append("--start-maximized")
+        else:
+            cmd.append(f"--window-size={saved_win['width']},{saved_win['height']}")
+            cmd.append(f"--window-position={saved_win['x']},{saved_win['y']}")
+    else:
+        cmd.append("--window-size=1440,900")
+    cmd.extend([
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-session-crashed-bubble",
         "--disable-background-mode",
-    ]
+    ])
     try:
         proc = subprocess.Popen(cmd)
     except OSError:
         webbrowser.open(url)
         return
+    if saved_win:
+        threading.Thread(target=lambda: apply_saved_window_state(timeout_sec=8.0), daemon=True).start()
     if on_close_exit:
         def _profile_in_use() -> bool:
             """True si queda algun proceso principal del navegador usando el perfil de la ventana."""
@@ -1112,12 +1397,23 @@ def _open_app_window(url: str, on_close_exit: bool = False) -> None:
                 return True  # ante la duda, no cerrar el servidor
 
         def _watch() -> None:
-            proc.wait()
+            time.sleep(2.0)
+            # Mientras la ventana esté abierta, sincroniza periódicamente su tamaño/estado
+            while proc.poll() is None:
+                try:
+                    capture_cv_studio_window_state()
+                except Exception:
+                    pass
+                time.sleep(3)
             # El navegador puede delegar en otro proceso y terminar el primero:
             # solo cerrar el servidor cuando ya no quede ninguna ventana con nuestro perfil.
             time.sleep(3)
             while _profile_in_use():
-                time.sleep(5)
+                try:
+                    capture_cv_studio_window_state()
+                except Exception:
+                    pass
+                time.sleep(3)
             shutdown_server(close_app_windows=False)
         threading.Thread(target=_watch, daemon=True).start()
 

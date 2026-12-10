@@ -43,6 +43,7 @@
   const JOBS_COORDS_KEY = "cv_jobs_coords";
   const JOBS_TRANSPORT_KEY = "cv_jobs_transport";
   const JOBS_RADIUS_KEY = "cv_jobs_radius";
+  const JOBS_SORT_KEY = "cv_jobs_sort";
   const PRESET_BANNER_DISMISSED_KEY = "cv_studio_preset_banner_dismissed_v1";
   const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
   const UI_PALETTES = [
@@ -160,12 +161,14 @@
     }
 
     if (!m.ai || typeof m.ai !== "object") m.ai = {};
-    if (!["sensenova", "custom"].includes(m.ai.providerId)) {
+    if (!["auto", "sensenova", "mistral", "openrouter", "groq", "custom"].includes(m.ai.providerId)) {
       m.ai.providerId = "sensenova";
       m.ai.model = "sensenova-6.8-flash";
     }
     if (typeof m.ai.model !== "string") m.ai.model = "";
-    if (m.ai.providerId === "sensenova" && (!m.ai.model || m.ai.model === "sensenova-6.8-flash-lite")) {
+    if (m.ai.providerId === "auto") {
+      m.ai.model = "auto-rotate";
+    } else if (m.ai.providerId === "sensenova" && (!m.ai.model || m.ai.model === "sensenova-6.8-flash-lite")) {
       m.ai.model = "sensenova-6.8-flash";
     }
     delete m.ai.apiKey;
@@ -2311,20 +2314,21 @@
     }
     if (!state.aiStatus) {
       dot.className = "ai-dot";
-      pill.title = "Conectando con SenseNova API…";
+      pill.title = "Conectando con Multi-IA…";
       return;
     }
     const prov = providerById(sel.providerId);
     const model = aiModelLabel(sel);
+    const provName = (prov && prov.label) || sel.providerId || "IA";
     if (prov && prov.available && model) {
       dot.className = "ai-dot ok";
-      pill.title = `SenseNova conectado: ${model} (${prov.models.length} modelos disponibles). Pulsa ↻ para actualizar.`;
+      pill.title = `${provName} conectado: ${model} (${prov.models.length} opción(es)). Pulsa ↻ para actualizar.`;
     } else if (prov && prov.available) {
       dot.className = "ai-dot warn";
-      pill.title = "Servidor conectado, elige un modelo.";
+      pill.title = "Proveedor conectado, elige un modelo.";
     } else {
       dot.className = "ai-dot err";
-      pill.title = (prov && prov.error) || "Sin conexión con SenseNova. Pulsa ↻ para reintentar.";
+      pill.title = (prov && prov.error) || "Sin conexión con el proveedor de IA. Pulsa ↻ para reintentar.";
     }
   }
 
@@ -2351,12 +2355,26 @@
         })
         .join("");
     }
-    const prov = providers.find((p) => p.id === currentId) || providers[0];
+    const prov = providers.find((p) => p.id === currentId) || {
+      id: currentId,
+      label: currentId === "auto" ? "Rotación Inteligente (Multi-IA)" : currentId,
+      baseUrl: "",
+      available: false,
+      models: [],
+    };
 
     renderAiModels(prov, ai.model);
 
     const ep = $("#inp-ai-endpoint");
-    if (ep) ep.value = (ai.endpoints && ai.endpoints[prov.id]) || prov.baseUrl || "";
+    if (ep) {
+      if (prov.id === "auto") {
+        ep.value = "Automático (según proveedor en rotación)";
+        ep.disabled = true;
+      } else {
+        ep.disabled = false;
+        ep.value = (ai.endpoints && ai.endpoints[prov.id]) || prov.baseUrl || "";
+      }
+    }
     const timeout = $("#inp-ai-timeout");
     if (timeout) timeout.value = Number(ai.timeoutSec) || 120;
     const temp = $("#inp-ai-temp");
@@ -2368,6 +2386,16 @@
   function renderAiModels(prov, selected) {
     const targets = [$("#sel-ai-model"), $("#sel-ai-model-top")].filter(Boolean);
     if (!targets.length) return;
+    if (prov && prov.id === "auto") {
+      const autoLabel = (prov.models && prov.models[0] && prov.models[0].label)
+        || "Rotación automática por empresa (Multi-IA)";
+      targets.forEach((sel) => {
+        sel.innerHTML = `<option value="auto-rotate" selected>${escHtml(autoLabel)}</option>`;
+        sel.disabled = true;
+      });
+      aiSettings().model = "auto-rotate";
+      return;
+    }
     const models = (prov && prov.models) || [];
     if (!models.length) {
       targets.forEach((sel) => {
@@ -2381,7 +2409,7 @@
       : models[0].id;
     const chosen = models.some((m) => m.id === selected) ? selected : suggested;
     const optionsHtml = models
-      .map((m) => `<option value="${escHtml(m.id)}" ${m.id === chosen ? "selected" : ""}>${escHtml(m.id)}</option>`)
+      .map((m) => `<option value="${escHtml(m.id)}" ${m.id === chosen ? "selected" : ""}>${escHtml(m.label || m.id)}</option>`)
       .join("");
     targets.forEach((sel) => {
       sel.disabled = false;
@@ -2405,22 +2433,34 @@
     const available = providers.filter((p) => p.available);
     const usage = status.usageStats || {};
     if (available.length) {
+      const lastUsed = usage.lastProvider && usage.lastModel
+        ? ` · Último uso: ${escHtml(usage.lastProvider)} (${escHtml(usage.lastModel)})`
+        : "";
       box.className = "ai-status-box ok";
       box.innerHTML =
-        `<strong>SenseNova conectado (${usage.requests || 0} peticiones hoy · ${usage.tokens || 0} tokens).</strong>` +
+        `<strong>Multi-IA lista (${usage.requests || 0} peticiones hoy · ${usage.tokens || 0} tokens${lastUsed}).</strong>` +
         available
           .map(
             (p) =>
-              `<div>${escHtml(p.label)} · ${p.models.length} modelo(s): <code>${escHtml(p.models.map((m) => m.id).join(", "))}</code></div>`
+              `<div>${escHtml(p.label)} · ${p.models.length} opción(es): <code>${escHtml(p.models.map((m) => m.id).join(", "))}</code></div>`
           )
           .join("") +
-        `<div class="muted-small" style="margin-top:4px;">Nota: la API de SenseNova no expone cabeceras de cuota diaria restante; si se agota, notificará HTTP 429.</div>`;
+        `<div class="muted-small" style="margin-top:4px;">Si un proveedor alcanza límite temporal (HTTP 429), la app rota automáticamente al siguiente disponible.</div>`;
     } else {
       const selProv = providerById(currentAiSelection().providerId) || providers[0];
       box.className = "ai-status-box warn";
       box.innerHTML =
-        `<strong>No se pudo conectar con SenseNova / IA configurada.</strong><br>` +
-        escHtml((selProv && selProv.error) || status.hint || "Revisa tu conexión a internet o API Key.");
+        `<strong>No hay claves de IA activas en este equipo.</strong><br>` +
+        `${escHtml((selProv && selProv.error) || status.hint || "Revisa tu conexión a internet o tus claves API.")}` +
+        `<div class="muted-small" style="margin-top:6px;">Recomendamos activar gratis <strong>Mistral AI</strong> (<code>console.mistral.ai</code>), <strong>OpenRouter :free</strong> o <strong>Groq</strong> en <em>⋯ Más → 🔐 Mis claves API</em>.</div>` +
+        `<div class="btn-row" style="margin-top:6px;"><button type="button" id="btn-ai-status-open-byok" class="secondary-btn">🔐 Configurar mis claves API</button></div>`;
+      const btnByokShortcut = $("#btn-ai-status-open-byok");
+      if (btnByokShortcut) {
+        btnByokShortcut.onclick = () => {
+          $("#modal-ai-settings")?.classList.add("hidden");
+          openByokKeysModal();
+        };
+      }
     }
   }
 
@@ -2437,10 +2477,11 @@
       if (forceRefresh) {
         const prov = providerById(currentAiSelection().providerId);
         const count = prov && prov.models ? prov.models.length : 0;
+        const pLabel = (prov && prov.label) || "Multi-IA";
         showToast(
           prov && prov.available
-            ? `SenseNova actualizado: <strong>${count} modelo(s)</strong> disponibles.`
-            : `No se pudo actualizar SenseNova: ${escHtml((prov && prov.error) || "sin conexión")}`,
+            ? `${escHtml(pLabel)} actualizado: <strong>${count} opción(es)</strong> disponibles.`
+            : `No se pudo actualizar ${escHtml(pLabel)}: ${escHtml((prov && prov.error) || "sin conexión")}`,
           !(prov && prov.available)
         );
       }
@@ -3606,6 +3647,7 @@
 
   /* ------------------------ Mapeo Laboral (Chile) con Gemini ------------------------ */
   let _geminiUsageMap = {};
+  let _jobSearchConfigured = false;
 
   function selectedGeminiModel() {
     const sel = $("#sel-gemini-model-top");
@@ -3642,6 +3684,7 @@
     try {
       const res = await fetch(`/api/jobs/models${forceRefresh ? "?refresh=1" : ""}`);
       const data = await res.json();
+      _jobSearchConfigured = Boolean(data.configured);
       const models = Array.isArray(data.models) ? data.models : [];
       const saved = localStorage.getItem(GEMINI_MODEL_KEY) || data.defaultModel || DEFAULT_GEMINI_MODEL;
       sel.innerHTML = models
@@ -3679,11 +3722,10 @@
   }
 
   function syncJobLockState() {
-    const pin = localStorage.getItem(JOBS_PIN_KEY) || "";
     const lockBox = $("#job-search-lock");
     const contentBox = $("#job-search-content");
     if (!lockBox || !contentBox) return;
-    const unlocked = Boolean(pin);
+    const unlocked = Boolean(_jobSearchConfigured);
     lockBox.classList.toggle("hidden", unlocked);
     contentBox.classList.toggle("hidden", !unlocked);
   }
@@ -3771,8 +3813,7 @@
   }
 
   async function loadJobKeywords(forceRefresh = false) {
-    const pin = localStorage.getItem(JOBS_PIN_KEY) || "";
-    if (!pin || !state.master) return;
+    if (!_jobSearchConfigured || !state.master) return;
     const curPreset = `${state.master.activePresetId || "base"}|${getActiveLang()}`;
     if (!forceRefresh && _jobKeywords.length && _jobKeywordsPreset === curPreset) {
       renderJobKeywordsChips();
@@ -3782,7 +3823,6 @@
     if (box) box.innerHTML = '<span class="muted-small">Generando etiquetas desde tu Enfoque…</span>';
     try {
       const data = await postJson("/api/jobs/keywords", {
-        pin,
         master: state.master,
         presetId: state.master.activePresetId,
         lang: getActiveLang(),
@@ -3816,6 +3856,12 @@
       const savedRad = localStorage.getItem(JOBS_RADIUS_KEY);
       radInp.value = savedRad || "20";
     }
+    const sortSel = $("#sel-job-sort");
+    if (sortSel) {
+      let savedSort = "";
+      try { savedSort = localStorage.getItem(JOBS_SORT_KEY) || ""; } catch (e) {}
+      sortSel.value = ["match", "freshness", "strategic"].includes(savedSort) ? savedSort : "match";
+    }
     setJobTransportMode(localStorage.getItem(JOBS_TRANSPORT_KEY) || "transit");
   }
 
@@ -3826,14 +3872,13 @@
 
   async function fetchAddressSuggestions(query) {
     const pop = $("#job-address-suggestions");
-    const pin = localStorage.getItem(JOBS_PIN_KEY) || "";
-    if (!pop || !pin || query.trim().length < 4) {
+    if (!pop || !_jobSearchConfigured || query.trim().length < 4) {
       hideAddressSuggestions();
       return;
     }
     try {
       const res = await fetch(
-        `/api/jobs/geocode?q=${encodeURIComponent(query.trim())}&pin=${encodeURIComponent(pin)}`
+        `/api/jobs/geocode?q=${encodeURIComponent(query.trim())}`
       );
       if (!res.ok) {
         hideAddressSuggestions();
@@ -3869,23 +3914,45 @@
     }
   }
 
-  function openJobSearchModal() {
+  let _knownCrmUrls = new Set();
+  let _careerHubSummary = null;
+
+  function renderTimingBannerEl(el, timing) {
+    if (!el || !timing) return;
+    el.className = `timing-banner ${escHtml(timing.status || "good")}`;
+    el.classList.remove("hidden");
+    el.innerHTML = `
+      <div class="timing-banner-main">
+        <strong>${escHtml(timing.badge || "Ventana de postulación")} · ${escHtml(timing.localTimeText || "")}</strong>
+        <span>${escHtml(timing.detail || "")}</span>
+      </div>`;
+  }
+
+  async function refreshTimingAndKnownUrls() {
+    try {
+      const data = await fetch("/api/applications").then((r) => r.json());
+      if (data && data.ok) {
+        _careerHubSummary = data;
+        _knownCrmUrls = new Set((data.knownUrls || []).map((u) => String(u).toLowerCase()));
+        if (data.timing) {
+          renderTimingBannerEl($("#job-timing-banner"), data.timing);
+          renderTimingBannerEl($("#hub-timing-banner"), data.timing);
+        }
+      }
+    } catch (e) {}
+  }
+
+  async function openJobSearchModal() {
     const modal = $("#modal-job-search");
     if (!modal) return;
     modal.classList.remove("hidden");
     renderJobSearchMeta();
+    await loadGeminiModels(false);
     syncJobLockState();
     restoreSavedJobLocationPrefs();
     hideAddressSuggestions();
-    const errEl = $("#job-lock-error");
-    if (errEl) errEl.textContent = "";
-    if (!localStorage.getItem(JOBS_PIN_KEY)) {
-      const inp = $("#inp-job-pin");
-      if (inp) {
-        inp.value = "";
-        setTimeout(() => inp.focus(), 40);
-      }
-    } else {
+    refreshTimingAndKnownUrls();
+    if (_jobSearchConfigured) {
       const curPreset = `${state.master.activePresetId || "base"}|${getActiveLang()}`;
       if (_jobKeywordsPreset && _jobKeywordsPreset !== curPreset) {
         _jobKeywords = [];
@@ -3895,40 +3962,14 @@
     }
   }
 
-  async function unlockJobSearch() {
-    const inp = $("#inp-job-pin");
-    const errEl = $("#job-lock-error");
-    const btn = $("#btn-job-unlock");
-    const pin = (inp && inp.value || "").trim();
-    if (!pin) {
-      if (errEl) errEl.textContent = "Ingresa la contraseña.";
-      return;
-    }
-    if (btn) btn.disabled = true;
-    if (errEl) errEl.textContent = "";
-    try {
-      await postJson("/api/jobs/unlock", { pin });
-      localStorage.setItem(JOBS_PIN_KEY, pin);
-      syncJobLockState();
-      restoreSavedJobLocationPrefs();
-      renderJobKeywordsChips();
-      showToast("Buscador laboral desbloqueado.");
-    } catch (err) {
-      if (errEl) errEl.textContent = err.message || "Contraseña incorrecta.";
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  }
-
   let _lastJobsFound = [];
 
   async function runJobSearch() {
     if (!state.master) return;
-    const pin = localStorage.getItem(JOBS_PIN_KEY) || "";
     const btn = $("#btn-job-search-run");
     const status = $("#job-search-status");
     const out = $("#job-search-results");
-    if (!pin) {
+    if (!_jobSearchConfigured) {
       syncJobLockState();
       return;
     }
@@ -3936,7 +3977,7 @@
 
     const curPreset = `${state.master.activePresetId || "base"}|${getActiveLang()}`;
     if (!_jobKeywords.length || (_jobKeywordsPreset && _jobKeywordsPreset !== curPreset)) {
-      if (status) status.textContent = "Extrayendo etiquetas de tu Enfoque con SenseNova…";
+      if (status) status.textContent = "Extrayendo etiquetas de tu Enfoque con IA…";
       await loadJobKeywords(false);
     }
 
@@ -3949,7 +3990,8 @@
     const filters = {
       salaryMin: ($("#inp-job-sal-min") || {}).value || "",
       salaryMax: ($("#inp-job-sal-max") || {}).value || "",
-      maxAgeDays: Number(($("#inp-job-max-days") || {}).value || 21),
+      maxAgeDays: Number(($("#inp-job-max-days") || {}).value || 14),
+      sortBy: ($("#sel-job-sort") || {}).value || "match",
       allowExceptions: Boolean(($("#chk-job-exceptions") || {}).checked),
       homeAddress,
       homeLat: _jobHomeCoords ? _jobHomeCoords.lat : null,
@@ -3962,7 +4004,6 @@
 
     try {
       const data = await postJson("/api/jobs/search", {
-        pin,
         master: state.master,
         presetId: state.master.activePresetId,
         lang: getActiveLang(),
@@ -3975,10 +4016,6 @@
         status.textContent = `${_lastJobsFound.length} oferta(s) evaluada(s) con ${data.model || selectedGeminiModel()}.`;
       }
     } catch (err) {
-      if (String(err.message || "").toLowerCase().includes("contraseña")) {
-        localStorage.removeItem(JOBS_PIN_KEY);
-        syncJobLockState();
-      }
       if (out) {
         out.innerHTML = `<div class="suggestions-empty" style="border-color:var(--ui-red);color:var(--ui-red);">${escHtml(err.message)}</div>`;
       }
@@ -3999,23 +4036,45 @@
   function renderJobSearchResults(data) {
     const out = $("#job-search-results");
     if (!out) return;
-    const jobs = Array.isArray(data && data.jobs) ? data.jobs : [];
+    const rawJobs = Array.isArray(data && data.jobs) ? data.jobs : [];
+    const hideKnown = Boolean(($("#chk-job-hide-known") || {}).checked);
+    const jobs = hideKnown
+      ? rawJobs.filter((j) => {
+          const nu = normalizeJobUrl(j.url).split("#")[0].replace(/\/+$/, "").toLowerCase();
+          return !nu || !_knownCrmUrls.has(nu);
+        })
+      : rawJobs;
     if (!jobs.length) {
-      out.innerHTML = '<div class="suggestions-empty">No se encontraron ofertas coincidentes con los filtros actuales. Prueba ampliar palabras clave o días.</div>';
+      out.innerHTML = rawJobs.length
+        ? '<div class="suggestions-empty">Todas las ofertas encontradas ya están guardadas o postuladas en tu CRM. Desmarca "Ocultar ofertas ya guardadas" para verlas.</div>'
+        : '<div class="suggestions-empty">No se encontraron ofertas coincidentes con los filtros actuales. Prueba ampliar palabras clave, días o tiempo de viaje.</div>';
       return;
     }
-    const noteHtml = data && data.note ? `<div class="muted-small">${escHtml(data.note)}</div>` : "";
+    const hiddenCount = rawJobs.length - jobs.length;
+    const hiddenNote = hiddenCount > 0 ? ` (${hiddenCount} oculta(s) por ya estar en tu CRM)` : "";
+    const noteHtml = (data && data.note ? `<div class="muted-small">${escHtml(data.note + hiddenNote)}</div>` : "");
     const cardsHtml = jobs
-      .map((j, idx) => {
+      .map((j) => {
+        const origIdx = _lastJobsFound.indexOf(j);
         const excReasonText = j.exceptionReason ? ` (${escHtml(j.exceptionReason)})` : "";
         const excBadge = j.isExceptionHighlight
           ? `<span class="t-badge" style="border-color:rgba(245,158,11,.6);color:#fbbf24;">★ Excepción destacada${excReasonText}</span>`
           : "";
+        const tierCls = j.commuteTier === "green"
+          ? "commute-green"
+          : j.commuteTier === "yellow"
+            ? "commute-yellow"
+            : j.commuteTier === "red"
+              ? "commute-red"
+              : "";
         const distPill = j.distanceKmApprox
-          ? `<span class="job-key-pill travel">📍 ${escHtml(j.distanceKmApprox)}</span>`
-          : "";
+          ? `<span class="job-key-pill travel ${tierCls}">📍 ${escHtml(j.distanceKmApprox)}</span>`
+          : (j.commuteTier === "remote" ? `<span class="job-key-pill travel commute-green">🏠 100% Remoto</span>` : "");
         const salaryVal = j.salaryText || "Sueldo no especificado";
         const isUnspecifiedSal = salaryVal.toLowerCase().includes("no especificado");
+        const ageLabel = j.ageBadgeText || j.publishedText || "Reciente";
+        const dateTip = j.publishedDateText
+          || (j.publishedText && j.publishedText !== ageLabel ? `Publicado: ${j.publishedText}` : "Fecha exacta no informada por el portal");
         const jobUrl = normalizeJobUrl(j.url);
         const linkBtn = jobUrl
           ? `<a class="cta-btn small job-open-link-btn" href="${escHtml(jobUrl)}" target="_blank" rel="noopener noreferrer">Ver oferta ↗</a>`
@@ -4036,13 +4095,16 @@
             <div class="job-key-pills">
               <span class="job-key-pill salary ${isUnspecifiedSal ? "muted" : ""}">💰 ${escHtml(salaryVal)}</span>
               ${distPill}
-              <span class="job-key-pill date">🕒 ${escHtml(j.publishedText || "Reciente")}</span>
+              <span class="job-key-pill date" data-tip="${escHtml(dateTip)}">🕒 ${escHtml(ageLabel)}</span>
               ${excBadge}
             </div>
             <p class="job-reason">${escHtml(j.matchReason || "")}</p>
             <div class="job-card-actions">
               ${linkBtn}
-              <button type="button" class="secondary-btn job-adapt-btn-sm" data-adapt-job="${idx}">✨ Adaptar CV a esta oferta</button>
+              <button type="button" class="secondary-btn job-adapt-btn-sm" data-adapt-job="${origIdx}" data-tip="Genera un CV en PDF ajustado con las palabras clave de esta oferta sin modificar tu CV maestro.">✨ Adaptar PDF</button>
+              <button type="button" class="secondary-btn" data-save-crm-job="${origIdx}" data-crm-status="applied" data-tip="Registra esta oferta en Central de Empleos como postulada hoy para hacer seguimiento.">✓ Postulé</button>
+              <button type="button" class="secondary-btn" data-save-crm-job="${origIdx}" data-crm-status="queued" data-tip="Guarda la oferta en Cola Domingo para postular el domingo en la tarde y aparecer arriba el lunes.">🕒 Cola Domingo</button>
+              <button type="button" class="secondary-btn" data-kit-job="${origIdx}" data-tip="Redacta con IA un mensaje breve de presentación, asunto de correo y respuesta clave para postular.">💬 Kit</button>
             </div>
           </div>`;
       })
@@ -4055,21 +4117,238 @@
         if (job) openJobAdaptModal(job);
       };
     });
+    out.querySelectorAll("[data-save-crm-job]").forEach((btn) => {
+      btn.onclick = async () => {
+        const idx = Number(btn.dataset.saveCrmJob);
+        const st = btn.dataset.crmStatus || "applied";
+        const job = _lastJobsFound[idx];
+        if (!job) return;
+        await saveJobToCrm(job, st);
+        btn.disabled = true;
+        btn.textContent = st === "queued" ? "✓ En Cola" : "✓ Guardado";
+      };
+    });
+    out.querySelectorAll("[data-kit-job]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.kitJob);
+        const job = _lastJobsFound[idx];
+        if (job) openCareerAiKit(job);
+      };
+    });
   }
 
   let _lastAdaptSummaryText = "";
+  let _lastAdaptPatch = null;
+  let _lastAdaptOfferMeta = { title: "", company: "" };
 
-  async function openJobAdaptModal(job) {
-    const modal = $("#modal-job-adapt");
+  function renderAdaptOutput(data) {
     const status = $("#job-adapt-status");
     const out = $("#job-adapt-output");
     const copyBtn = $("#btn-job-adapt-copy");
+    const pdfBtn = $("#btn-job-adapt-download-pdf");
+
+    const kws = Array.isArray(data.keywordsToAdd) ? data.keywordsToAdd : [];
+    const tips = Array.isArray(data.bulletTips) ? data.bulletTips : [];
+    const rewrites = Array.isArray(data.bulletRewrites) ? data.bulletRewrites : [];
+
+    _lastAdaptPatch = {
+      tailoredHeadline: data.tailoredHeadline || "",
+      tailoredSummary: data.tailoredSummary || "",
+      keywordsToAdd: kws,
+      bulletRewrites: rewrites,
+    };
+    _lastAdaptOfferMeta = {
+      title: data.offerTitle || _lastAdaptOfferMeta.title || "",
+      company: data.offerCompany || _lastAdaptOfferMeta.company || "",
+    };
+
+    _lastAdaptSummaryText = [
+      data.tailoredHeadline ? `Titular: ${data.tailoredHeadline}` : "",
+      data.tailoredSummary ? `\nResumen:\n${data.tailoredSummary}` : "",
+      kws.length ? `\nPalabras clave:\n- ${kws.join(", ")}` : "",
+      rewrites.length
+        ? `\nViñetas optimizadas:\n- ${rewrites.map((r) => r.rewritten).join("\n- ")}`
+        : "",
+      tips.length ? `\nAjustes sugeridos:\n- ${tips.join("\n- ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    if (out) {
+      const fullBadge = data.fetchedFullOffer
+        ? `<span class="mini-badge">✓ Oferta completa leída desde URL</span>`
+        : "";
+      const scoreBadge = data.estimatedAtsMatch
+        ? `<span class="robot-score-pill">Match ATS est.: ${Number(data.estimatedAtsMatch)}%</span>`
+        : "";
+      const metaHead = (fullBadge || scoreBadge)
+        ? `<div class="btn-row wrap-row" style="margin-bottom:4px;">${scoreBadge}${fullBadge}</div>`
+        : "";
+
+      const rewritesHtml = rewrites.length
+        ? `<div class="job-adapt-block"><h4>Viñetas optimizadas automáticamente (se aplican al PDF adaptado)</h4>${rewrites
+            .map(
+              (r) => `
+              <div class="bullet-rewrite-card">
+                ${r.original ? `<div class="bullet-rewrite-orig">${escHtml(r.original)}</div>` : ""}
+                <div class="bullet-rewrite-new">→ ${escHtml(r.rewritten)}</div>
+              </div>`
+            )
+            .join("")}</div>`
+        : "";
+
+      out.innerHTML = `
+        ${metaHead}
+        <div class="job-adapt-block">
+          <h4>Titular sugerido</h4>
+          <div>${escHtml(data.tailoredHeadline || "—")}</div>
+        </div>
+        <div class="job-adapt-block">
+          <h4>Resumen profesional adaptado</h4>
+          <div>${escHtml(data.tailoredSummary || "—")}</div>
+        </div>
+        ${kws.length ? `<div class="job-adapt-block"><h4>Palabras clave a destacar</h4><div class="kw-chips">${kws.map((k) => `<span class="kw-chip">${escHtml(k)}</span>`).join("")}</div></div>` : ""}
+        ${rewritesHtml}
+        ${tips.length ? `<div class="job-adapt-block"><h4>Consejos adicionales</h4><ul class="suggest-list">${tips.map((t) => `<li>${escHtml(t)}</li>`).join("")}</ul></div>` : ""}
+      `;
+    }
+    if (status) {
+      status.textContent = `Vista previa lista (${data.model || "Multi-IA"}). Tu CV base no fue modificado.`;
+    }
+    if (copyBtn && _lastAdaptSummaryText) copyBtn.classList.remove("hidden");
+    if (pdfBtn) pdfBtn.classList.remove("hidden");
+  }
+
+  function openQuickAdaptModal(prefill = {}) {
+    const modal = $("#modal-job-adapt");
+    const inputBox = $("#job-adapt-input-box");
+    const status = $("#job-adapt-status");
+    const out = $("#job-adapt-output");
+    const copyBtn = $("#btn-job-adapt-copy");
+    const pdfBtn = $("#btn-job-adapt-download-pdf");
     if (!modal) return;
+    if (inputBox) inputBox.classList.remove("hidden");
+    if ($("#inp-adapt-url")) $("#inp-adapt-url").value = prefill.url || "";
+    if ($("#inp-adapt-title")) $("#inp-adapt-title").value = prefill.title || "";
+    if ($("#inp-adapt-company")) $("#inp-adapt-company").value = prefill.company || "";
+    if ($("#inp-adapt-desc")) $("#inp-adapt-desc").value = prefill.description || "";
+    if (copyBtn) copyBtn.classList.add("hidden");
+    if (pdfBtn) pdfBtn.classList.add("hidden");
+    if (status) status.textContent = "Pega la URL o el texto de la oferta y genera tu PDF ATS adaptado en 1 clic.";
+    if (out) out.innerHTML = "";
+    _lastAdaptSummaryText = "";
+    _lastAdaptPatch = null;
+    _lastAdaptOfferMeta = { title: prefill.title || "", company: prefill.company || "" };
+    modal.classList.remove("hidden");
+  }
+
+  async function runFreeOfferAdapt() {
+    if (!state.master) return;
+    const btn = $("#btn-adapt-generate");
+    const status = $("#job-adapt-status");
+    const out = $("#job-adapt-output");
+    const copyBtn = $("#btn-job-adapt-copy");
+    const pdfBtn = $("#btn-job-adapt-download-pdf");
+    const url = ($("#inp-adapt-url")?.value || "").trim();
+    const title = ($("#inp-adapt-title")?.value || "").trim();
+    const company = ($("#inp-adapt-company")?.value || "").trim();
+    const description = ($("#inp-adapt-desc")?.value || "").trim();
+    if (!url && !title && !description) {
+      showToast("Ingresa al menos la URL, cargo o descripción de la oferta.", true);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (copyBtn) copyBtn.classList.add("hidden");
+    if (pdfBtn) pdfBtn.classList.add("hidden");
+    if (status) status.textContent = "Analizando oferta y preparando adaptación con Multi-IA…";
+    if (out) out.innerHTML = '<div class="suggestions-empty">Generando adaptación no destructiva…</div>';
+    _lastAdaptOfferMeta = { title, company };
+    try {
+      const data = await postJson("/api/offer/adapt", {
+        master: state.master,
+        presetId: state.master.activePresetId,
+        lang: getActiveLang(),
+        settings: currentAiSelection(),
+        offer: { title, company, url, description },
+      });
+      renderAdaptOutput(data);
+    } catch (err) {
+      if (out) out.innerHTML = `<div class="suggestions-empty" style="border-color:var(--ui-red);color:var(--ui-red);">${escHtml(err.message)}</div>`;
+      if (status) status.textContent = "";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function downloadAdaptedAtsPdf() {
+    if (!state.master || !_lastAdaptPatch) return;
+    const pdfBtn = $("#btn-job-adapt-download-pdf");
+    const origText = pdfBtn ? pdfBtn.textContent : "";
+    if (pdfBtn) {
+      pdfBtn.disabled = true;
+      pdfBtn.textContent = "⏳ Generando PDF ATS…";
+    }
+    try {
+      const res = await fetch("/api/offer/adapt-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          master: state.master,
+          presetId: state.master.activePresetId,
+          lang: getActiveLang(),
+          offerTitle: _lastAdaptOfferMeta.title,
+          offerCompany: _lastAdaptOfferMeta.company,
+          patch: _lastAdaptPatch,
+        }),
+      });
+      if (!res.ok) {
+        let msg = "No se pudo generar el PDF ATS adaptado.";
+        try {
+          const errJson = await res.json();
+          if (errJson.error) msg = errJson.error;
+        } catch (e) {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const fnMatch = cd.match(/filename="([^"]+)"/i);
+      const filename = fnMatch ? fnMatch[1] : "CV_ATS_Adaptado.pdf";
+      const dlUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = dlUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 1500);
+      showToast(`PDF descargado: <strong>${escHtml(filename)}</strong> (tu CV base sigue intacto).`);
+    } catch (err) {
+      showToast(escHtml(err.message || "Error al descargar PDF adaptado."), true);
+    } finally {
+      if (pdfBtn) {
+        pdfBtn.disabled = false;
+        pdfBtn.textContent = origText || "⬇ Descargar PDF ATS adaptado (1 clic)";
+      }
+    }
+  }
+
+  async function openJobAdaptModal(job) {
+    const modal = $("#modal-job-adapt");
+    const inputBox = $("#job-adapt-input-box");
+    const status = $("#job-adapt-status");
+    const out = $("#job-adapt-output");
+    const copyBtn = $("#btn-job-adapt-copy");
+    const pdfBtn = $("#btn-job-adapt-download-pdf");
+    if (!modal) return;
+    if (inputBox) inputBox.classList.add("hidden");
     modal.classList.remove("hidden");
     if (copyBtn) copyBtn.classList.add("hidden");
-    if (status) status.textContent = `Generando adaptación descartable para "${job.title}"…`;
-    if (out) out.innerHTML = '<div class="suggestions-empty">Preparando propuesta con Gemini…</div>';
+    if (pdfBtn) pdfBtn.classList.add("hidden");
+    if (status) status.textContent = `Leyendo oferta completa y generando adaptación para "${job.title}"…`;
+    if (out) out.innerHTML = '<div class="suggestions-empty">Preparando propuesta con IA…</div>';
     _lastAdaptSummaryText = "";
+    _lastAdaptPatch = null;
+    _lastAdaptOfferMeta = { title: job.title || "", company: job.company || "" };
 
     try {
       const data = await postJson("/api/jobs/adapt-preview", {
@@ -4078,33 +4357,10 @@
         presetId: state.master.activePresetId,
         lang: getActiveLang(),
         geminiModel: selectedGeminiModel(),
+        settings: currentAiSelection(),
         job,
       });
-      const kws = Array.isArray(data.keywordsToAdd) ? data.keywordsToAdd : [];
-      const tips = Array.isArray(data.bulletTips) ? data.bulletTips : [];
-      _lastAdaptSummaryText = [
-        data.tailoredHeadline ? `Titular: ${data.tailoredHeadline}` : "",
-        data.tailoredSummary ? `\nResumen:\n${data.tailoredSummary}` : "",
-        kws.length ? `\nPalabras clave:\n- ${kws.join(", ")}` : "",
-        tips.length ? `\nAjustes sugeridos:\n- ${tips.join("\n- ")}` : "",
-      ].filter(Boolean).join("\n");
-
-      if (out) {
-        out.innerHTML = `
-          <div class="job-adapt-block">
-            <h4>Titular sugerido</h4>
-            <div>${escHtml(data.tailoredHeadline || "—")}</div>
-          </div>
-          <div class="job-adapt-block">
-            <h4>Resumen profesional adaptado</h4>
-            <div>${escHtml(data.tailoredSummary || "—")}</div>
-          </div>
-          ${kws.length ? `<div class="job-adapt-block"><h4>Palabras clave a destacar</h4><div class="kw-chips">${kws.map((k) => `<span class="kw-chip">${escHtml(k)}</span>`).join("")}</div></div>` : ""}
-          ${tips.length ? `<div class="job-adapt-block"><h4>Consejos para tus logros / experiencia</h4><ul class="suggest-list">${tips.map((t) => `<li>${escHtml(t)}</li>`).join("")}</ul></div>` : ""}
-        `;
-      }
-      if (status) status.textContent = `Vista previa lista (${data.model || selectedGeminiModel()}). Tu CV principal no fue modificado.`;
-      if (copyBtn && _lastAdaptSummaryText) copyBtn.classList.remove("hidden");
+      renderAdaptOutput(data);
     } catch (err) {
       if (out) out.innerHTML = `<div class="suggestions-empty" style="border-color:var(--ui-red);color:var(--ui-red);">${escHtml(err.message)}</div>`;
       if (status) status.textContent = "";
@@ -4265,7 +4521,14 @@
       state.previewZoom = e.target.value;
       applyPreviewZoom();
     };
-    window.addEventListener("resize", () => applyPreviewZoom());
+    let _winStateTimer = null;
+    window.addEventListener("resize", () => {
+      applyPreviewZoom();
+      if (_winStateTimer) clearTimeout(_winStateTimer);
+      _winStateTimer = setTimeout(() => {
+        fetch("/api/window-state", { method: "POST" }).catch(() => {});
+      }, 450);
+    });
     const previewStage = $("#preview-stage");
     if (previewStage) {
       previewStage.addEventListener("scroll", () => updateMinimapViewport(), { passive: true });
@@ -4286,10 +4549,19 @@
     }
     const minimapVpBtn = $("#btn-minimap-vp-toggle");
     if (minimapVpBtn && minimapBox) {
+      const MINIMAP_VP_KEY = "cvstudio.minimapVp";
+      const applyMinimapVpState = (isOn) => {
+        minimapBox.classList.toggle("vp-hidden", !isOn);
+        minimapVpBtn.classList.toggle("active", isOn);
+        minimapVpBtn.textContent = isOn ? "ON" : "OFF";
+      };
+      let savedVp = null;
+      try { savedVp = localStorage.getItem(MINIMAP_VP_KEY); } catch (e) {}
+      applyMinimapVpState(savedVp === "on");
       minimapVpBtn.onclick = () => {
-        const hidden = minimapBox.classList.toggle("vp-hidden");
-        minimapVpBtn.classList.toggle("active", !hidden);
-        minimapVpBtn.textContent = hidden ? "OFF" : "ON";
+        const isNowOn = minimapBox.classList.contains("vp-hidden");
+        applyMinimapVpState(isNowOn);
+        try { localStorage.setItem(MINIMAP_VP_KEY, isNowOn ? "on" : "off"); } catch (e) {}
       };
     }
     const minimapSizeBtn = $("#btn-minimap-size");
@@ -5284,6 +5556,35 @@
         openJobSearchModal();
       };
     }
+    if ($("#btn-open-quick-adapt")) {
+      $("#btn-open-quick-adapt").onclick = () => {
+        if (analysisPop) analysisPop.classList.add("hidden");
+        if (analysisBtn) analysisBtn.setAttribute("aria-expanded", "false");
+        openQuickAdaptModal();
+      };
+    }
+    if ($("#btn-open-career-hub")) {
+      $("#btn-open-career-hub").onclick = () => {
+        if (analysisPop) analysisPop.classList.add("hidden");
+        if (analysisBtn) analysisBtn.setAttribute("aria-expanded", "false");
+        openCareerHubModal();
+      };
+    }
+    $$("[data-age-days]").forEach((chip) => {
+      chip.onclick = () => {
+        $$("[data-age-days]").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        if ($("#inp-job-max-days")) $("#inp-job-max-days").value = chip.dataset.ageDays || "14";
+      };
+    });
+    if ($("#inp-job-max-days")) {
+      $("#inp-job-max-days").addEventListener("input", (e) => {
+        const val = String(e.target.value || "").trim();
+        $$("[data-age-days]").forEach((c) => {
+          c.classList.toggle("active", c.dataset.ageDays === val);
+        });
+      });
+    }
     $("#btn-suggest-run").onclick = runSuggestions;
 
     // Carta de recomendación con SenseNova
@@ -5367,13 +5668,25 @@
     if ($("#btn-gemini-refresh-top")) {
       $("#btn-gemini-refresh-top").onclick = () => loadGeminiModels(true);
     }
-    if ($("#btn-job-unlock")) $("#btn-job-unlock").onclick = unlockJobSearch;
-    if ($("#inp-job-pin")) {
-      $("#inp-job-pin").addEventListener("keydown", (e) => {
-        if (e.key === "Enter") unlockJobSearch();
-      });
+    if ($("#btn-job-open-byok")) {
+      $("#btn-job-open-byok").onclick = () => {
+        $("#modal-job-search")?.classList.add("hidden");
+        openByokKeysModal();
+      };
+    }
+    if ($("#btn-job-open-device-code")) {
+      $("#btn-job-open-device-code").onclick = () => {
+        $("#modal-job-search")?.classList.add("hidden");
+        openDeviceCodeModal();
+      };
     }
     if ($("#btn-job-search-run")) $("#btn-job-search-run").onclick = runJobSearch;
+    if ($("#sel-job-sort")) {
+      $("#sel-job-sort").onchange = (e) => {
+        const val = ["match", "freshness", "strategic"].includes(e.target.value) ? e.target.value : "match";
+        try { localStorage.setItem(JOBS_SORT_KEY, val); } catch (err) {}
+      };
+    }
     if ($("#inp-job-radius-km")) $("#inp-job-radius-km").addEventListener("input", updateJobRadiusTimeHint);
     if ($("#btn-mode-transit")) $("#btn-mode-transit").onclick = () => setJobTransportMode("transit");
     if ($("#btn-mode-car")) $("#btn-mode-car").onclick = () => setJobTransportMode("car");
@@ -5412,6 +5725,16 @@
         }
       };
     }
+    if ($("#btn-job-adapt-download-pdf")) {
+      $("#btn-job-adapt-download-pdf").onclick = downloadAdaptedAtsPdf;
+    }
+    if ($("#btn-adapt-generate")) {
+      $("#btn-adapt-generate").onclick = runFreeOfferAdapt;
+    }
+    if ($("#btn-adapt-fetch-url")) {
+      $("#btn-adapt-fetch-url").onclick = () =>
+        fetchOfferUrlInto("#inp-adapt-url", "#inp-adapt-desc", "#inp-adapt-title", "#inp-adapt-company", $("#job-adapt-status"));
+    }
 
     // Primary Export Dual PDF CTA
     $("#btn-export-both").onclick = exportBothPdfs;
@@ -5438,6 +5761,13 @@
     };
     $("#btn-run-audit").onclick = runAtsAudit;
     $("#btn-match-jd").onclick = runAtsAudit;
+    if ($("#btn-jd-fetch-url")) {
+      $("#btn-jd-fetch-url").onclick = () =>
+        fetchOfferUrlInto("#inp-jd-url", "#inp-jd-text", null, null, null);
+    }
+    if ($("#btn-semantic-jd")) {
+      $("#btn-semantic-jd").onclick = runSemanticAtsAnalysis;
+    }
 
     $("#btn-backups").onclick = () => {
       renderBackupsModal();
@@ -5666,6 +5996,33 @@
           </div>`
         )
         .join("");
+
+      const rvBox = $("#audit-robot-view");
+      const rv = audit.robotView || null;
+      if (rvBox && rv) {
+        rvBox.classList.remove("hidden");
+        const kwsHtml = (rv.topDetectedKeywords || [])
+          .map((k) => `<span class="kw-chip">${escHtml(k)}</span>`)
+          .join("");
+        rvBox.innerHTML = `
+          <div class="robot-view-head">
+            <h4>🤖 Vista Robot ATS (cómo te parsea el filtro)</h4>
+            <span class="robot-score-pill">Legibilidad: ${Number(rv.readabilityScore || 0)}/100</span>
+          </div>
+          <div class="robot-view-grid">
+            <div class="robot-kv"><span>Nombre detectado</span><strong>${escHtml(rv.detectedName || "—")}</strong></div>
+            <div class="robot-kv"><span>Titular / Cargo</span><strong>${escHtml(rv.detectedHeadline || "—")}</strong></div>
+            <div class="robot-kv"><span>Ubicación</span><strong>${escHtml(rv.detectedLocation || "—")}</strong></div>
+            <div class="robot-kv"><span>Exp. estimada</span><strong>${Number(rv.estimatedYearsExp || 0)} año(s) · ${Number(rv.pages || 1)} pág.</strong></div>
+            <div class="robot-kv"><span>Correo</span><strong>${escHtml(rv.detectedEmail || "—")}</strong></div>
+            <div class="robot-kv"><span>Teléfono</span><strong>${escHtml(rv.detectedPhone || "—")}</strong></div>
+          </div>
+          ${kwsHtml ? `<div><span class="muted-small">Top palabras clave que ve el bot:</span><div class="kw-chips" style="margin-top:4px;">${kwsHtml}</div></div>` : ""}
+        `;
+      } else if (rvBox) {
+        rvBox.classList.add("hidden");
+      }
+
       $("#audit-raw-text").textContent = audit.extracted.text || "";
 
       const jdBox = $("#jd-match-results");
@@ -5693,6 +6050,115 @@
     } finally {
       if (auditBtn) auditBtn.disabled = false;
       if (matchBtn) matchBtn.disabled = false;
+    }
+  }
+
+  async function fetchOfferUrlInto(urlSel, textSel, titleSel, companySel, statusEl) {
+    const urlVal = ($(urlSel)?.value || "").trim();
+    if (!urlVal) {
+      showToast("Pega primero la URL de la oferta laboral.", true);
+      return;
+    }
+    if (statusEl) statusEl.textContent = "Leyendo oferta desde la URL…";
+    try {
+      const data = await postJson("/api/offer/fetch-url", { url: urlVal });
+      if (!data.ok || !data.text) {
+        showToast(escHtml(data.message || "No se pudo leer automáticamente; pega el texto manualmente."), true);
+        if (statusEl) statusEl.textContent = data.message || "";
+        return;
+      }
+      if ($(textSel)) $(textSel).value = data.text;
+      if (titleSel && $(titleSel) && data.title && !$(titleSel).value.trim()) $(titleSel).value = data.title;
+      if (companySel && $(companySel) && data.company && !$(companySel).value.trim()) $(companySel).value = data.company;
+      if (statusEl) statusEl.textContent = data.message || "Oferta cargada.";
+      showToast("Oferta cargada desde la URL.");
+    } catch (err) {
+      showToast(escHtml(err.message || "Error al leer URL."), true);
+      if (statusEl) statusEl.textContent = "";
+    }
+  }
+
+  async function runSemanticAtsAnalysis() {
+    if (!state.master) return;
+    const btn = $("#btn-semantic-jd");
+    const box = $("#jd-semantic-results");
+    const urlVal = ($("#inp-jd-url")?.value || "").trim();
+    const jdVal = ($("#inp-jd-text")?.value || "").trim();
+    if (!urlVal && jdVal.length < 30) {
+      showToast("Pega el enlace o la descripción de la oferta para analizar con IA.", true);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (box) {
+      box.classList.remove("hidden");
+      box.innerHTML = `<div class="muted-small">🤖 Simulando filtro ATS corporativo con Multi-IA…</div>`;
+    }
+    try {
+      const data = await postJson("/api/ats-semantic", {
+        master: state.master,
+        presetId: state.master.activePresetId,
+        lang: getActiveLang(),
+        url: urlVal,
+        jobDescription: jdVal,
+        settings: currentAiSelection(),
+      });
+      if (data.fetchedText && $("#inp-jd-text") && !jdVal) {
+        $("#inp-jd-text").value = data.fetchedText;
+      }
+      const a = data.analysis || {};
+      const mustHit = (a.mustHaveMatched || []).map((k) => `<span class="kw-chip hit">✓ ${escHtml(k)}</span>`).join("");
+      const mustMiss = (a.mustHaveMissing || []).map((k) => `<span class="kw-chip miss">✕ ${escHtml(k)}</span>`).join("");
+      const niceHit = (a.niceToHaveMatched || []).map((k) => `<span class="kw-chip hit">✓ ${escHtml(k)}</span>`).join("");
+      const niceMiss = (a.niceToHaveMissing || []).map((k) => `<span class="kw-chip miss">${escHtml(k)}</span>`).join("");
+      const syns = (a.synonymsDetected || [])
+        .map((s) => `<span class="kw-chip">${escHtml(s.cvTerm)} ≈ ${escHtml(s.jobTerm)}</span>`)
+        .join("");
+      const tips = (a.actionableTips || []).map((t) => `<li>${escHtml(t)}</li>`).join("");
+
+      if (box) {
+        box.innerHTML = `
+          <div class="jd-score-row">
+            <div class="jd-score-big">${Number(a.passProbability || 0)}%</div>
+            <div>
+              <strong>Probabilidad de pasar filtro ATS (${escHtml(data.model || "Multi-IA")})</strong>
+              <div class="muted-small">${escHtml(a.verdict || "")}</div>
+            </div>
+          </div>
+          <div class="semantic-grid">
+            <div class="semantic-box">
+              <h5>Requisitos Excluyentes</h5>
+              <div class="kw-chips">${mustHit}${mustMiss || (!mustHit ? "<span class='muted-small'>Sin datos</span>" : "")}</div>
+            </div>
+            <div class="semantic-box">
+              <h5>Requisitos Deseables</h5>
+              <div class="kw-chips">${niceHit}${niceMiss || (!niceHit ? "<span class='muted-small'>Sin datos</span>" : "")}</div>
+            </div>
+          </div>
+          ${syns ? `<div style="margin-top:8px;"><strong class="muted-small">Sinónimos reconocidos:</strong><div class="kw-chips">${syns}</div></div>` : ""}
+          ${tips ? `<div style="margin-top:8px;"><strong class="muted-small">Cómo subir tu puntaje ahora:</strong><ul class="suggest-list">${tips}</ul></div>` : ""}
+          <div class="btn-row" style="margin-top:10px;">
+            <button type="button" id="btn-ats-to-adapt" class="cta-btn small">🎯 Adaptar y Descargar PDF ATS para esta oferta</button>
+          </div>
+        `;
+        const btnAdapt = $("#btn-ats-to-adapt");
+        if (btnAdapt) {
+          btnAdapt.onclick = () => {
+            $("#modal-ats").classList.add("hidden");
+            openQuickAdaptModal({
+              url: ($("#inp-jd-url")?.value || "").trim(),
+              title: (data.fetchedOffer && data.fetchedOffer.title) || "",
+              company: (data.fetchedOffer && data.fetchedOffer.company) || "",
+              description: ($("#inp-jd-text")?.value || "").trim(),
+            });
+          };
+        }
+      }
+    } catch (err) {
+      if (box) {
+        box.innerHTML = `<div class="audit-check fail"><strong>Error en análisis semántico</strong><span>${escHtml(err.message)}</span></div>`;
+      }
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -5916,7 +6382,646 @@
     }
   }
 
+  const BYOK_KEY_NAMES = [
+    "MISTRAL_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GROQ_API_KEY",
+    "GEMINI_API_KEY",
+    "SENSENOVA_API_KEY",
+  ];
+  let _byokClearedKeys = new Set();
+
+  /* ========================================================================
+     CENTRAL DE EMPLEO (CRM, TIMING, BOLSAS, RADAR, COMPARADOR, KIT & ENTREVISTA)
+     ======================================================================== */
+  let _crmFilterStatus = "all";
+  let _boardsSectorFilter = "Todos";
+  let _compareRows = [
+    { title: "Opción A", company: "", netSalaryClp: 1100000, travelMinOneWay: 25, modality: "presencial", benefitsScore: 4 },
+    { title: "Opción B", company: "", netSalaryClp: 1250000, travelMinOneWay: 65, modality: "presencial", benefitsScore: 3 },
+  ];
+  let _lastCareerAiPlainText = "";
+
+  async function saveJobToCrm(job, status) {
+    const presetObj = (state.master && state.master.presets || []).find((p) => p.id === state.master.activePresetId);
+    const data = await postJson("/api/applications", {
+      title: job.title || "",
+      company: job.company || "",
+      portal: job.portal || "Mapeo",
+      location: job.location || "",
+      modality: job.modality || "",
+      salaryText: job.salaryText || "",
+      travelTimeText: job.travelTimeText || "",
+      matchScore: job.matchScore || 0,
+      url: job.url || "",
+      status: status || "applied",
+      presetId: state.master ? state.master.activePresetId : "",
+      presetName: presetObj ? presetObj.name : "",
+      notes: job.matchReason || "",
+    });
+    _careerHubSummary = data;
+    _knownCrmUrls = new Set((data.knownUrls || []).map((u) => String(u).toLowerCase()));
+    showToast(status === "queued" ? "Guardada en tu Cola de Domingo Tarde." : "Postulación registrada en tu CRM.");
+    return data;
+  }
+
+  function activateCareerHubTab(tabName) {
+    const target = tabName || "crm";
+    $$(".hub-tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.hubTab === target));
+    $$(".hub-pane").forEach((p) => {
+      const match = p.id === `hub-pane-${target}`;
+      p.classList.toggle("active", match);
+      p.classList.toggle("hidden", !match);
+    });
+    if (target === "boards") loadCorporateBoards();
+    if (target === "radar") {
+      const kwEl = $("#inp-radar-kw");
+      const homeEl = $("#inp-radar-home");
+      if (kwEl && !kwEl.value.trim() && state.master) {
+        const hl = ((state.master.personal && state.master.personal.headline) || "").split(/[|•·/,-]/)[0].trim();
+        const topSk = (state.master.skills || []).filter((s) => s && s.enabled !== false).slice(0, 2).map((s) => s.name);
+        kwEl.value = [hl, ...topSk].filter(Boolean).join(", ");
+      }
+      if (homeEl && !homeEl.value.trim() && state.master && state.master.personal) {
+        homeEl.value = state.master.personal.location || "";
+      }
+      const outEl = $("#hub-radar-output");
+      if (outEl && !outEl.innerHTML.trim()) {
+        outEl.innerHTML = '<div class="suggestions-empty">Pulsa <strong>📡 Escanear demanda (Gratis)</strong> arriba para consultar en vivo los 6 portales chilenos gratuitos con las palabras clave de tu CV (no consume tus 20 usos diarios de Gemini).</div>';
+      }
+    }
+    if (target === "compare") renderCompareRows();
+  }
+
+  async function openCareerHubModal(initialTab = "crm") {
+    const modal = $("#modal-career-hub");
+    if (!modal) return;
+    modal.classList.remove("hidden");
+    activateCareerHubTab(initialTab);
+    await loadCareerHubCrm();
+  }
+
+  async function loadCareerHubCrm() {
+    try {
+      const data = await fetch("/api/applications").then((r) => r.json());
+      if (!data || !data.ok) return;
+      _careerHubSummary = data;
+      _knownCrmUrls = new Set((data.knownUrls || []).map((u) => String(u).toLowerCase()));
+      if (data.timing) renderTimingBannerEl($("#hub-timing-banner"), data.timing);
+      renderCareerHubCrm(data);
+    } catch (e) {}
+  }
+
+  function renderCareerHubCrm(data) {
+    const goal = Number(data.dailyGoal || 10);
+    const todayApplied = Number(data.todayApplied || 0);
+    const pct = Math.min(100, Math.round((todayApplied / Math.max(1, goal)) * 100));
+    if ($("#hub-sprint-ratio")) $("#hub-sprint-ratio").textContent = `${todayApplied} / ${goal}`;
+    if ($("#inp-hub-daily-goal")) $("#inp-hub-daily-goal").value = goal;
+    if ($("#hub-sprint-fill")) $("#hub-sprint-fill").style.width = `${pct}%`;
+    if ($("#hub-m-total")) $("#hub-m-total").textContent = String(data.totalApplied || 0);
+    if ($("#hub-m-resp")) $("#hub-m-resp").textContent = `${data.responseRatePct || 0}%`;
+    if ($("#hub-m-int")) $("#hub-m-int").textContent = `${data.interviewRatePct || 0}%`;
+    if ($("#hub-m-queue")) $("#hub-m-queue").textContent = String(data.sundayQueueCount || 0);
+
+    const listEl = $("#hub-crm-list");
+    if (!listEl) return;
+    const dueSet = new Set(data.followUpDueIds || []);
+    const allItems = Array.isArray(data.items) ? data.items : [];
+    const items = _crmFilterStatus === "all"
+      ? allItems
+      : allItems.filter((it) => it.status === _crmFilterStatus);
+
+    if (!items.length) {
+      listEl.innerHTML = '<div class="suggestions-empty">Aún no hay postulaciones en esta vista. Registra una desde Mapeo Laboral, Bolsas de Empresas o con "+ Registrar postulación manual".</div>';
+      return;
+    }
+
+    const opts = [
+      ["queued", "🕒 Cola Domingo"],
+      ["applied", "✓ Postulado"],
+      ["screening", "📞 Contacto/Test"],
+      ["interview", "🎤 Entrevista"],
+      ["offer", "🏆 Oferta"],
+      ["discarded", "✕ Descartado"],
+    ];
+
+    listEl.innerHTML = items
+      .map((it) => {
+        const dueBadge = dueSet.has(it.id)
+          ? `<span class="t-badge" style="border-color:var(--ui-amber);color:var(--ui-amber);">⏰ +7 días sin respuesta</span>`
+          : "";
+        const selectHtml = opts
+          .map(([val, lbl]) => `<option value="${val}" ${it.status === val ? "selected" : ""}>${lbl}</option>`)
+          .join("");
+        const linkBtn = it.url
+          ? `<a class="secondary-btn" href="${escHtml(it.url)}" target="_blank" rel="noopener noreferrer">Abrir ↗</a>`
+          : "";
+        return `
+          <div class="hub-crm-card">
+            <div class="hub-crm-card-head">
+              <div>
+                <h4 class="hub-crm-card-title">${escHtml(it.title)} — <span class="muted-small">${escHtml(it.company)}</span></h4>
+                <div class="hub-crm-card-meta">
+                  <span>🌐 ${escHtml(it.portal || "Manual")}</span>
+                  ${it.location ? ` · <span>📌 ${escHtml(it.location)}</span>` : ""}
+                  ${it.appliedDate ? ` · <span>📅 ${escHtml(it.appliedDate)}</span>` : ""}
+                  ${it.presetName ? ` · <span>🎯 ${escHtml(it.presetName)}</span>` : ""}
+                  ${dueBadge}
+                </div>
+              </div>
+              <div class="hub-crm-actions">
+                <select data-crm-status-sel="${escHtml(it.id)}">${selectHtml}</select>
+                ${linkBtn}
+                <button type="button" class="secondary-btn" data-crm-adapt="${escHtml(it.id)}">🎯 PDF</button>
+                <button type="button" class="secondary-btn" data-crm-kit="${escHtml(it.id)}">💬 Kit</button>
+                <button type="button" class="secondary-btn" data-crm-interview="${escHtml(it.id)}">🎤 Entrevista</button>
+                <button type="button" class="icon-btn danger" data-crm-del="${escHtml(it.id)}" title="Eliminar">✕</button>
+              </div>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    listEl.querySelectorAll("[data-crm-status-sel]").forEach((sel) => {
+      sel.onchange = async () => {
+        const id = sel.dataset.crmStatusSel;
+        const res = await fetch(`/api/applications/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: sel.value }),
+        });
+        const payload = await res.json();
+        if (res.ok && payload.ok) {
+          _careerHubSummary = payload;
+          renderCareerHubCrm(payload);
+        }
+      };
+    });
+    listEl.querySelectorAll("[data-crm-del]").forEach((btn) => {
+      btn.onclick = async () => {
+        const id = btn.dataset.crmDel;
+        const res = await fetch(`/api/applications/${encodeURIComponent(id)}`, { method: "DELETE" });
+        const payload = await res.json();
+        if (res.ok && payload.ok) {
+          _careerHubSummary = payload;
+          renderCareerHubCrm(payload);
+        }
+      };
+    });
+    listEl.querySelectorAll("[data-crm-adapt]").forEach((btn) => {
+      btn.onclick = () => {
+        const it = allItems.find((x) => x.id === btn.dataset.crmAdapt);
+        if (it) openQuickAdaptModal({ url: it.url || "", title: it.title || "", company: it.company || "", description: it.notes || "" });
+      };
+    });
+    listEl.querySelectorAll("[data-crm-kit]").forEach((btn) => {
+      btn.onclick = () => {
+        const it = allItems.find((x) => x.id === btn.dataset.crmKit);
+        if (it) openCareerAiKit(it);
+      };
+    });
+    listEl.querySelectorAll("[data-crm-interview]").forEach((btn) => {
+      btn.onclick = () => {
+        const it = allItems.find((x) => x.id === btn.dataset.crmInterview);
+        if (it) openCareerAiInterview(it);
+      };
+    });
+  }
+
+  async function loadCorporateBoards() {
+    const kw = ($("#inp-boards-kw")?.value || "").trim();
+    const res = await fetch(`/api/career/boards?q=${encodeURIComponent(kw)}`);
+    const data = await res.json();
+    if (!res.ok || !data.ok) return;
+    const sectors = ["Todos", ...(data.sectors || [])];
+    const secEl = $("#hub-boards-sectors");
+    if (secEl) {
+      secEl.innerHTML = sectors
+        .map((s) => `<button type="button" class="age-chip ${s === _boardsSectorFilter ? "active" : ""}" data-board-sec="${escHtml(s)}">${escHtml(s)}</button>`)
+        .join("");
+      secEl.querySelectorAll("[data-board-sec]").forEach((b) => {
+        b.onclick = () => {
+          _boardsSectorFilter = b.dataset.boardSec || "Todos";
+          loadCorporateBoards();
+        };
+      });
+    }
+    const grid = $("#hub-boards-grid");
+    if (!grid) return;
+    const rows = (data.boards || []).filter((b) => _boardsSectorFilter === "Todos" || b.sector === _boardsSectorFilter);
+    grid.innerHTML = rows
+      .map(
+        (b) => `
+        <div class="hub-board-card">
+          <div>
+            <strong>${escHtml(b.name)}</strong>
+            <div class="hub-board-meta">${escHtml(b.sector)} · ${escHtml(b.atsType)}</div>
+          </div>
+          <div class="btn-row">
+            <a class="cta-btn small" href="${escHtml(b.url)}" target="_blank" rel="noopener noreferrer">Abrir bolsa ↗</a>
+            <button type="button" class="secondary-btn" data-board-crm="${escHtml(b.id)}">+ CRM</button>
+          </div>
+        </div>`
+      )
+      .join("");
+    grid.querySelectorAll("[data-board-crm]").forEach((btn) => {
+      btn.onclick = async () => {
+        const b = rows.find((x) => x.id === btn.dataset.boardCrm);
+        if (!b) return;
+        await saveJobToCrm(
+          { title: `Postulación en ${b.name}`, company: b.name, portal: b.atsType, url: b.url },
+          "applied"
+        );
+        loadCareerHubCrm();
+      };
+    });
+  }
+
+  async function runRadarScan() {
+    if (!state.master) return;
+    const btn = $("#btn-radar-run");
+    const status = $("#hub-radar-status");
+    const out = $("#hub-radar-output");
+    const rawKw = ($("#inp-radar-kw")?.value || "").trim();
+    const kws = rawKw ? rawKw.split(",").map((s) => s.trim()).filter(Boolean) : null;
+    const homeLoc = ($("#inp-radar-home")?.value || "").trim() || ((state.master.personal || {}).location || "");
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = "Consultando los 6 portales chilenos gratuitos en vivo…";
+    if (out) out.innerHTML = "";
+    try {
+      const data = await postJson("/api/career/radar", {
+        master: state.master,
+        presetId: state.master.activePresetId,
+        lang: getActiveLang(),
+        keywords: kws,
+        homeLocation: homeLoc,
+      });
+      if (status) status.textContent = `${data.totalFound || 0} oferta(s) activas encontradas usando: ${(data.termsUsed || []).join(", ")}`;
+      if (out) {
+        out.innerHTML = (data.zones || [])
+          .map(
+            (z) => `
+            <div class="hub-radar-zone">
+              <div class="hub-radar-zone-head">
+                <span>${escHtml(z.label)}</span>
+                <span>${z.count} ofertas (${z.pct}%)</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${Math.max(2, Math.min(100, z.pct))}%"></div></div>
+              ${z.samples && z.samples.length ? `<div class="hub-radar-samples">${z.samples.map((s) => `<a href="${escHtml(s.url)}" target="_blank" rel="noopener noreferrer">• [${escHtml(s.portal)}] ${escHtml(s.title)} ↗</a>`).join("")}</div>` : ""}
+            </div>`
+          )
+          .join("");
+      }
+    } catch (err) {
+      if (status) status.textContent = err.message || "Error en radar regional.";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function renderCompareRows() {
+    const box = $("#hub-compare-rows");
+    if (!box) return;
+    box.innerHTML = _compareRows
+      .map(
+        (r, i) => `
+        <div class="hub-compare-row">
+          <input type="text" data-cmp-idx="${i}" data-cmp-f="title" value="${escHtml(r.title)}" placeholder="Cargo">
+          <input type="text" data-cmp-idx="${i}" data-cmp-f="company" value="${escHtml(r.company)}" placeholder="Empresa">
+          <input type="number" data-cmp-idx="${i}" data-cmp-f="netSalaryClp" value="${Number(r.netSalaryClp || 0)}" step="50000" placeholder="Líquido CLP">
+          <input type="number" data-cmp-idx="${i}" data-cmp-f="travelMinOneWay" value="${Number(r.travelMinOneWay || 0)}" min="0" max="180" placeholder="Min ida">
+          <select data-cmp-idx="${i}" data-cmp-f="modality">
+            <option value="presencial" ${r.modality === "presencial" ? "selected" : ""}>Presencial</option>
+            <option value="hibrido" ${r.modality === "hibrido" ? "selected" : ""}>Híbrido</option>
+            <option value="remoto" ${r.modality === "remoto" ? "selected" : ""}>Remoto</option>
+          </select>
+          <input type="number" data-cmp-idx="${i}" data-cmp-f="benefitsScore" value="${Number(r.benefitsScore || 3)}" min="1" max="5" title="Beneficios 1-5">
+          <button type="button" class="icon-btn danger" data-cmp-del="${i}" title="Quitar">✕</button>
+        </div>`
+      )
+      .join("");
+    box.querySelectorAll("[data-cmp-idx]").forEach((el) => {
+      el.onchange = () => {
+        const i = Number(el.dataset.cmpIdx);
+        const f = el.dataset.cmpF;
+        if (_compareRows[i]) {
+          _compareRows[i][f] = el.type === "number" ? Number(el.value || 0) : el.value;
+        }
+      };
+    });
+    box.querySelectorAll("[data-cmp-del]").forEach((btn) => {
+      btn.onclick = () => {
+        const i = Number(btn.dataset.cmpDel);
+        if (_compareRows.length > 1) {
+          _compareRows.splice(i, 1);
+          renderCompareRows();
+        }
+      };
+    });
+  }
+
+  async function runOfferComparison() {
+    const out = $("#hub-compare-results");
+    if (!out) return;
+    const data = await postJson("/api/career/compare", { offers: _compareRows });
+    const rows = data.offers || [];
+    out.innerHTML = rows
+      .map(
+        (r) => `
+        <div class="hub-compare-card ${r.isRecommended ? "winner" : ""}">
+          <strong>${r.isRecommended ? "🏆 Mejor equilibrio: " : ""}${escHtml(r.title)}${r.company ? ` (${escHtml(r.company)})` : ""}</strong>
+          <div>Índice Comodidad: <strong>${r.comfortScore}/100</strong></div>
+          <div>Sueldo líquido: $${Number(r.netSalaryClp || 0).toLocaleString("es-CL")} CLP</div>
+          <div>Traslado mensual: <strong>${r.monthlyCommuteHours} h/mes</strong></div>
+          <div>Valor hora efectivo: <strong>$${Number(r.effectiveHourlyClp || 0).toLocaleString("es-CL")} CLP/h</strong></div>
+        </div>`
+      )
+      .join("");
+  }
+
+  async function openCareerAiKit(offer) {
+    const modal = $("#modal-career-ai");
+    const titleEl = $("#career-ai-title");
+    const status = $("#career-ai-status");
+    const out = $("#career-ai-output");
+    const copyBtn = $("#btn-career-ai-copy");
+    if (!modal) return;
+    if (titleEl) titleEl.textContent = `💬 Kit de Postulación · ${offer.title || ""}`;
+    if (status) status.textContent = "Redactando mensajes personalizados con Multi-IA…";
+    if (out) out.innerHTML = "";
+    if (copyBtn) copyBtn.classList.add("hidden");
+    _lastCareerAiPlainText = "";
+    modal.classList.remove("hidden");
+    try {
+      const data = await postJson("/api/career/kit", {
+        master: state.master,
+        presetId: state.master.activePresetId,
+        lang: getActiveLang(),
+        settings: currentAiSelection(),
+        offer,
+      });
+      _lastCareerAiPlainText = data.plainTextSummary || "";
+      if (status) status.textContent = `Kit listo (${data.model || "Multi-IA"}).`;
+      if (out) {
+        out.innerHTML = `
+          <div class="job-adapt-block"><h4>Mensaje para LinkedIn / Correo</h4><div>${escHtml(data.recruiterMessage || "")}</div></div>
+          <div class="job-adapt-block"><h4>Respuesta "¿Por qué postulas aquí?"</h4><div>${escHtml(data.whyCompanyAnswer || "")}</div></div>
+          <div class="job-adapt-block"><h4>Guía de pretensión de renta (CLP)</h4><div>${escHtml(data.salaryRangeTip || "")}</div></div>
+        `;
+      }
+      if (copyBtn && _lastCareerAiPlainText) copyBtn.classList.remove("hidden");
+    } catch (err) {
+      if (status) status.textContent = "";
+      if (out) out.innerHTML = `<div class="audit-check fail"><strong>Error</strong><span>${escHtml(err.message)}</span></div>`;
+    }
+  }
+
+  async function openCareerAiInterview(offer) {
+    const modal = $("#modal-career-ai");
+    const titleEl = $("#career-ai-title");
+    const status = $("#career-ai-status");
+    const out = $("#career-ai-output");
+    const copyBtn = $("#btn-career-ai-copy");
+    if (!modal) return;
+    if (titleEl) titleEl.textContent = `🎤 Preparador de Entrevista · ${offer.title || ""}`;
+    if (status) status.textContent = "Generando preguntas probables y estrategia STAR con Multi-IA…";
+    if (out) out.innerHTML = "";
+    if (copyBtn) copyBtn.classList.add("hidden");
+    _lastCareerAiPlainText = "";
+    modal.classList.remove("hidden");
+    try {
+      const data = await postJson("/api/career/interview-prep", {
+        master: state.master,
+        presetId: state.master.activePresetId,
+        lang: getActiveLang(),
+        settings: currentAiSelection(),
+        offer,
+      });
+      const tech = (data.technicalQuestions || []).map((q) => `<li><strong>${escHtml(q.question)}</strong><div class="muted-small">${escHtml(q.howToAnswer)}</div></li>`).join("");
+      const star = (data.behavioralStarQuestions || []).map((q) => `<li><strong>${escHtml(q.question)}</strong><div class="muted-small">${escHtml(q.starHint)}</div></li>`).join("");
+      const weak = (data.potentialWeaknesses || []).map((w) => `<li>${escHtml(w)}</li>`).join("");
+      const ask = (data.questionsToAsk || []).map((q) => `<li>${escHtml(q)}</li>`).join("");
+      _lastCareerAiPlainText = [
+        "PREGUNTAS TÉCNICAS:\n" + (data.technicalQuestions || []).map((q) => `- ${q.question}\n  ${q.howToAnswer}`).join("\n"),
+        "\nPREGUNTAS STAR:\n" + (data.behavioralStarQuestions || []).map((q) => `- ${q.question}\n  ${q.starHint}`).join("\n"),
+      ].join("\n");
+      if (status) status.textContent = `Guía de entrevista lista (${data.model || "Multi-IA"}).`;
+      if (out) {
+        out.innerHTML = `
+          ${tech ? `<div class="job-adapt-block"><h4>Preguntas técnicas probables</h4><ul class="suggest-list">${tech}</ul></div>` : ""}
+          ${star ? `<div class="job-adapt-block"><h4>Preguntas conductuales (STAR)</h4><ul class="suggest-list">${star}</ul></div>` : ""}
+          ${weak ? `<div class="job-adapt-block"><h4>Puntos débiles que podrían consultar</h4><ul class="suggest-list">${weak}</ul></div>` : ""}
+          ${ask ? `<div class="job-adapt-block"><h4>Preguntas inteligentes para hacer tú</h4><ul class="suggest-list">${ask}</ul></div>` : ""}
+        `;
+      }
+      if (copyBtn && _lastCareerAiPlainText) copyBtn.classList.remove("hidden");
+    } catch (err) {
+      if (status) status.textContent = "";
+      if (out) out.innerHTML = `<div class="audit-check fail"><strong>Error</strong><span>${escHtml(err.message)}</span></div>`;
+    }
+  }
+
+  function bindCareerHubEvents() {
+    $$(".hub-tab-btn").forEach((b) => {
+      b.onclick = () => activateCareerHubTab(b.dataset.hubTab);
+    });
+    $$("[data-crm-filter]").forEach((b) => {
+      b.onclick = () => {
+        $$("[data-crm-filter]").forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        _crmFilterStatus = b.dataset.crmFilter || "all";
+        if (_careerHubSummary) renderCareerHubCrm(_careerHubSummary);
+      };
+    });
+    if ($("#btn-hub-save-goal")) {
+      $("#btn-hub-save-goal").onclick = async () => {
+        const g = Number($("#inp-hub-daily-goal")?.value || 10);
+        const data = await postJson("/api/applications/goal", { dailyGoal: g });
+        _careerHubSummary = data;
+        renderCareerHubCrm(data);
+        showToast(`Meta diaria fijada en ${data.dailyGoal} postulaciones.`);
+      };
+    }
+    if ($("#btn-hub-toggle-add")) {
+      $("#btn-hub-toggle-add").onclick = () => {
+        $("#hub-add-form")?.classList.toggle("hidden");
+      };
+    }
+    if ($("#btn-crm-save-new")) {
+      $("#btn-crm-save-new").onclick = async () => {
+        const title = ($("#inp-crm-title")?.value || "").trim();
+        const company = ($("#inp-crm-company")?.value || "").trim();
+        if (!title) {
+          showToast("Ingresa al menos el cargo.", true);
+          return;
+        }
+        const data = await saveJobToCrm(
+          {
+            title,
+            company: company || "Empresa no indicada",
+            portal: ($("#inp-crm-portal")?.value || "Manual").trim(),
+            url: ($("#inp-crm-url")?.value || "").trim(),
+          },
+          ($("#sel-crm-status")?.value || "applied")
+        );
+        if ($("#inp-crm-title")) $("#inp-crm-title").value = "";
+        if ($("#inp-crm-company")) $("#inp-crm-company").value = "";
+        if ($("#inp-crm-url")) $("#inp-crm-url").value = "";
+        $("#hub-add-form")?.classList.add("hidden");
+        renderCareerHubCrm(data);
+      };
+    }
+    if ($("#btn-boards-apply-kw")) $("#btn-boards-apply-kw").onclick = loadCorporateBoards;
+    if ($("#btn-boards-from-cv")) {
+      $("#btn-boards-from-cv").onclick = () => {
+        const hl = ((state.master && state.master.personal && state.master.personal.headline) || "").split(/[|•·/,-]/)[0].trim();
+        if ($("#inp-boards-kw")) $("#inp-boards-kw").value = hl;
+        loadCorporateBoards();
+      };
+    }
+    if ($("#btn-radar-run")) $("#btn-radar-run").onclick = runRadarScan;
+    if ($("#btn-compare-add-row")) {
+      $("#btn-compare-add-row").onclick = () => {
+        if (_compareRows.length < 4) {
+          _compareRows.push({ title: `Opción ${String.fromCharCode(65 + _compareRows.length)}`, company: "", netSalaryClp: 1000000, travelMinOneWay: 30, modality: "presencial", benefitsScore: 3 });
+          renderCompareRows();
+        }
+      };
+    }
+    if ($("#btn-compare-load-crm")) {
+      $("#btn-compare-load-crm").onclick = () => {
+        const items = (_careerHubSummary && _careerHubSummary.items) || [];
+        const candidates = items.filter((it) => it.status === "offer" || it.status === "interview").slice(0, 4);
+        if (!candidates.length) {
+          showToast("No tienes postulaciones en estado Entrevista u Oferta todavía.", true);
+          return;
+        }
+        _compareRows = candidates.map((c) => ({
+          title: c.title || "Oferta",
+          company: c.company || "",
+          netSalaryClp: 1000000,
+          travelMinOneWay: 30,
+          modality: (c.modality || "presencial").toLowerCase().includes("remoto") ? "remoto" : "presencial",
+          benefitsScore: 3,
+        }));
+        renderCompareRows();
+      };
+    }
+    if ($("#btn-compare-run")) $("#btn-compare-run").onclick = runOfferComparison;
+    if ($("#btn-career-ai-copy")) {
+      $("#btn-career-ai-copy").onclick = async () => {
+        if (!_lastCareerAiPlainText) return;
+        try {
+          await navigator.clipboard.writeText(_lastCareerAiPlainText);
+          showToast("Contenido copiado al portapapeles.");
+        } catch (e) {}
+      };
+    }
+  }
+
+  async function openByokKeysModal() {
+    const menu = $("#more-menu-popover");
+    if (menu) menu.classList.add("hidden");
+    const modal = $("#modal-byok-keys");
+    const msg = $("#byok-status-msg");
+    _byokClearedKeys = new Set();
+    BYOK_KEY_NAMES.forEach((k) => {
+      const inp = $(`#inp-byok-${k}`);
+      if (inp) {
+        inp.value = "";
+        inp.placeholder = "Consultando estado…";
+      }
+    });
+    if (msg) msg.textContent = "Cargando estado de claves locales…";
+    if (modal) modal.classList.remove("hidden");
+    try {
+      const res = await fetch("/api/ai/keys");
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "No se pudo consultar el estado.");
+      const keys = data.keys || {};
+      BYOK_KEY_NAMES.forEach((k) => {
+        const inp = $(`#inp-byok-${k}`);
+        const st = keys[k] || {};
+        if (inp) {
+          inp.placeholder = st.configured
+            ? `Configurada (${st.masked}) · escribe para reemplazar`
+            : "Sin configurar (pega aquí tu clave)";
+        }
+      });
+      if (msg) msg.textContent = "Claves leídas de forma segura desde tu archivo .env local.";
+    } catch (err) {
+      if (msg) msg.textContent = err.message || "Error al consultar claves.";
+    }
+  }
+
+  async function saveByokKeysForm() {
+    const btn = $("#btn-byok-save");
+    const msg = $("#byok-status-msg");
+    const updates = {};
+    BYOK_KEY_NAMES.forEach((k) => {
+      const inp = $(`#inp-byok-${k}`);
+      const val = inp ? inp.value.trim() : "";
+      if (val) {
+        updates[k] = val;
+      } else if (_byokClearedKeys.has(k)) {
+        updates[k] = "__CLEAR__";
+      }
+    });
+    if (!Object.keys(updates).length) {
+      if (msg) msg.textContent = "No hay cambios nuevos por guardar.";
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (msg) msg.textContent = "Guardando claves en tu equipo…";
+    try {
+      const data = await postJson("/api/ai/keys", { keys: updates });
+      const keys = data.keys || {};
+      _byokClearedKeys = new Set();
+      BYOK_KEY_NAMES.forEach((k) => {
+        const inp = $(`#inp-byok-${k}`);
+        const st = keys[k] || {};
+        if (inp) {
+          inp.value = "";
+          inp.placeholder = st.configured
+            ? `Configurada (${st.masked}) · escribe para reemplazar`
+            : "Sin configurar (pega aquí tu clave)";
+        }
+      });
+      if (msg) msg.textContent = "✓ Claves guardadas localmente. Actualizando proveedores de IA…";
+      showToast("Claves API guardadas de forma segura en tu equipo.");
+      await fetchAiStatus(true);
+      await loadGeminiModels(false);
+      syncJobLockState();
+    } catch (err) {
+      if (msg) msg.textContent = err.message || "No se pudieron guardar las claves.";
+      showToast(escHtml(err.message || "Error al guardar claves."), true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   function bindUpdateEvents() {
+    const btnByok = $("#btn-open-byok-modal");
+    if (btnByok) {
+      btnByok.addEventListener("click", openByokKeysModal);
+    }
+    const btnByokSave = $("#btn-byok-save");
+    if (btnByokSave) {
+      btnByokSave.addEventListener("click", saveByokKeysForm);
+    }
+    $$(".byok-clear-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        const keyName = b.dataset.byokClear;
+        if (!keyName) return;
+        _byokClearedKeys.add(keyName);
+        const inp = $(`#inp-byok-${keyName}`);
+        if (inp) {
+          inp.value = "";
+          inp.placeholder = "Se eliminará al pulsar Guardar claves";
+        }
+      });
+    });
     const btnDevCode = $("#btn-device-code");
     if (btnDevCode) {
       btnDevCode.addEventListener("click", openDeviceCodeModal);
@@ -5983,10 +7088,92 @@
     });
   }
 
+  function bindHoverTooltips() {
+    const tipEl = $("#ui-hover-tooltip");
+    if (!tipEl) return;
+    let showTimer = null;
+    let activeTarget = null;
+
+    function hideTooltip() {
+      if (showTimer) {
+        clearTimeout(showTimer);
+        showTimer = null;
+      }
+      activeTarget = null;
+      tipEl.classList.remove("visible");
+      tipEl.classList.add("hidden");
+      tipEl.setAttribute("aria-hidden", "true");
+    }
+
+    function positionTooltip(target) {
+      if (!target || !document.contains(target)) return;
+      const text = (target.getAttribute("data-tip") || "").trim();
+      if (!text) return;
+      tipEl.textContent = text;
+      tipEl.classList.remove("hidden", "visible");
+      tipEl.style.left = "0px";
+      tipEl.style.top = "0px";
+
+      const rect = target.getBoundingClientRect();
+      const tipRect = tipEl.getBoundingClientRect();
+      const pad = 8;
+
+      let left = rect.left + (rect.width - tipRect.width) / 2;
+      left = Math.max(pad, Math.min(left, window.innerWidth - tipRect.width - pad));
+
+      let top = rect.top - tipRect.height - 8;
+      if (top < pad) {
+        top = rect.bottom + 8;
+      }
+      if (top + tipRect.height > window.innerHeight - pad) {
+        top = Math.max(pad, window.innerHeight - tipRect.height - pad);
+      }
+
+      tipEl.style.left = `${Math.round(left)}px`;
+      tipEl.style.top = `${Math.round(top)}px`;
+      tipEl.setAttribute("aria-hidden", "false");
+      requestAnimationFrame(() => {
+        if (activeTarget === target) {
+          tipEl.classList.add("visible");
+        }
+      });
+    }
+
+    document.addEventListener("mouseover", (ev) => {
+      const target = ev.target && ev.target.closest ? ev.target.closest("[data-tip]") : null;
+      if (!target) {
+        hideTooltip();
+        return;
+      }
+      if (target === activeTarget) return;
+      hideTooltip();
+      activeTarget = target;
+      showTimer = setTimeout(() => {
+        if (activeTarget === target) {
+          positionTooltip(target);
+        }
+      }, 420);
+    });
+
+    document.addEventListener("mouseout", (ev) => {
+      if (!activeTarget) return;
+      const related = ev.relatedTarget;
+      if (related && activeTarget.contains && activeTarget.contains(related)) {
+        return;
+      }
+      hideTooltip();
+    });
+
+    document.addEventListener("mousedown", hideTooltip);
+    window.addEventListener("scroll", hideTooltip, true);
+  }
+
   async function boot() {
     bindStaticEvents();
     bindUpdateEvents();
+    bindCareerHubEvents();
     bindExternalLinks();
+    bindHoverTooltips();
     try {
       const res = await fetch("/api/cv");
       const data = await res.json();

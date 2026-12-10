@@ -22,7 +22,19 @@ Todo se ejecuta en tu equipo: sin CDN, sin cuentas y sin enviar datos a internet
 
 ---
 
-## Novedades de esta versión
+## Novedades de la versión v3.0.0
+
+| Mejora | Qué aporta |
+|---|---|
+| **Enrutador Multi-IA y claves propias (BYOK)** | Rotación inteligente entre proveedores gratuitos (**SenseNova, Mistral AI, OpenRouter** con 3 modelos gratuitos de distintos laboratorios y **Groq**) con respaldo automático ante límites de tasa (`429/503`). Permite además ingresar tus propias API keys gratis desde **Más → Mis Claves de IA** (guardadas solo en tu `.env` local) para habilitar las funciones avanzadas sin depender de terceros. |
+| **Higiene y estrategia de CV chileno** | El Auditor ATS ahora detecta RUT, dirección exacta con calle/número (basta comuna + ciudad), datos personales obsoletos, experiencia > 15 años, advertencias de 2 columnas para filtros automáticos y cuenta con frases multi-rubro ampliadas (no sesgadas a un solo sector). |
+| **Vista Robot + ATS Semántico IA** | Muestra exactamente el texto plano extraído de tu PDF tal como lo lee un sistema ATS, permite traer la descripción completa desde la URL de la oferta y compara brechas semánticas/sinónimos con IA. |
+| **CV adaptado en 1 clic por oferta (`✨ Adaptar PDF`)** | Reordena habilidades, ajusta el titular/resumen e integra palabras clave reales de la vacante en un PDF adaptado al instante, **sin modificar tu CV maestro** (con opción de aplicar cambios si te convence). |
+| **Central de Empleos (CRM + Timing + Bolsas + Radar)** | Seguimiento Kanban/tabla de postulaciones con tasa de respuesta, indicador estratégico de ventana **Dom–Jue / Cola Domingo**, acceso directo a **17 bolsas corporativas chilenas** (minería, banca, retail, consumo, telecom) y **Radar Regional** para comparar oportunidades en otras ciudades/regiones. |
+| **Búsqueda laboral inteligente y UX refinada** | Filtro de antigüedad por defecto en **14 días** (`24h \| 3d \| 7d \| 14d`, máximo `+7` días en excepciones destacadas), semáforo de distancia en km, ordenamiento guardado (**Compatibilidad, Más recientes, Score estratégico**), contador **`Hace X días`** con tooltip sutil mostrando la fecha real al pasar el mouse, tooltips explicativos en acciones clave y **memoria de tamaño/maximización de ventana**. |
+| **Kit de Postulación, Simulador de Entrevista y Comparador** | Genera en segundos mensaje breve de contacto, correo y pitch (`💬 Kit`), prepara preguntas técnicas/RRHH con respuestas sugeridas (`Simular Entrevista`) y compara hasta 3 ofertas ponderando sueldo, cercanía y compatibilidad. |
+
+### Destacado de versiones anteriores (v2.x)
 
 | Mejora | Qué aporta |
 |---|---|

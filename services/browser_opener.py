@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import tempfile
 import threading
 import time
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 SW_MAXIMIZE = 3
 SW_RESTORE = 9
@@ -373,11 +376,158 @@ def find_cv_studio_app_windows() -> list[int]:
 
 
 def focus_cv_studio_window() -> bool:
-    """Si ya existe una ventana visible de CV Studio, la restaura y la enfoca."""
+    """Si ya existe una ventana visible de CV Studio, la restaura y la enfoca conservando su tamaño."""
     hwnds = find_cv_studio_app_windows()
     if not hwnds:
         return False
-    _maximize_and_focus_window(hwnds[0])
+    hwnd = hwnds[0]
+    if os.name == "nt":
+        import ctypes
+        user32 = ctypes.windll.user32
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    return True
+
+
+def window_state_path() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "CVStudio"
+    return base / "window_state.json"
+
+
+def load_window_state(path: Path | None = None) -> dict[str, Any] | None:
+    target = path or window_state_path()
+    if not target.is_file():
+        return None
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        w = int(data.get("width") or 0)
+        h = int(data.get("height") or 0)
+        x = int(data.get("x") or 0)
+        y = int(data.get("y") or 0)
+        maximized = bool(data.get("maximized"))
+        if w < 480 or h < 360:
+            w, h = 1440, 900
+        return {"maximized": maximized, "width": w, "height": h, "x": x, "y": y}
+    except Exception:
+        return None
+
+
+def save_window_state(state: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+    target = path or window_state_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    clean = {
+        "maximized": bool(state.get("maximized")),
+        "width": max(480, int(state.get("width") or 1440)),
+        "height": max(360, int(state.get("height") or 900)),
+        "x": int(state.get("x") or 0),
+        "y": int(state.get("y") or 0),
+    }
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".win_state_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(clean, handle, ensure_ascii=False, indent=2)
+        os.replace(tmp_name, target)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.remove(tmp_name)
+        raise
+    return clean
+
+
+def capture_cv_studio_window_state(path: Path | None = None) -> dict[str, Any] | None:
+    """Lee el tamaño, posición y estado maximizado actual de la ventana CV Studio."""
+    if os.name != "nt":
+        return None
+    hwnds = find_cv_studio_app_windows()
+    if not hwnds:
+        return None
+    hwnd = hwnds[0]
+    import ctypes
+    from ctypes import wintypes
+
+    class WINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.UINT),
+            ("flags", wintypes.UINT),
+            ("showCmd", wintypes.UINT),
+            ("ptMinPosition", wintypes.POINT),
+            ("ptMaxPosition", wintypes.POINT),
+            ("rcNormalPosition", wintypes.RECT),
+        ]
+
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(hwnd):
+        return None  # no sobrescribir estado útil si está minimizada
+
+    wp = WINDOWPLACEMENT()
+    wp.length = ctypes.sizeof(WINDOWPLACEMENT)
+    if not user32.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+        return None
+
+    rc = wp.rcNormalPosition
+    w = int(rc.right - rc.left)
+    h = int(rc.bottom - rc.top)
+    if w < 480 or h < 360:
+        rect = wintypes.RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            w = max(480, int(rect.right - rect.left))
+            h = max(360, int(rect.bottom - rect.top))
+            x, y = int(rect.left), int(rect.top)
+        else:
+            w, h, x, y = 1440, 900, 40, 40
+    else:
+        x, y = int(rc.left), int(rc.top)
+
+    state = {
+        "maximized": bool(user32.IsZoomed(hwnd) or wp.showCmd == SW_MAXIMIZE),
+        "width": w,
+        "height": h,
+        "x": x,
+        "y": y,
+    }
+    return save_window_state(state, path=path)
+
+
+def apply_saved_window_state(timeout_sec: float = 8.0, path: Path | None = None) -> bool:
+    """Espera a que aparezca la ventana CV Studio recién abierta y aplica su tamaño/estado guardado."""
+    if os.name != "nt":
+        return False
+    saved = load_window_state(path=path)
+    if not saved:
+        return False
+
+    import ctypes
+    user32 = ctypes.windll.user32
+    deadline = time.time() + max(1.0, float(timeout_sec))
+    hwnd = 0
+    while time.time() < deadline:
+        hwnds = find_cv_studio_app_windows()
+        if hwnds:
+            hwnd = hwnds[0]
+            break
+        time.sleep(0.25)
+    if not hwnd:
+        return False
+
+    if saved["maximized"]:
+        if not user32.IsZoomed(hwnd):
+            user32.ShowWindow(hwnd, SW_MAXIMIZE)
+    else:
+        if user32.IsZoomed(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        user32.SetWindowPos(
+            hwnd,
+            0,
+            int(saved["x"]),
+            int(saved["y"]),
+            int(saved["width"]),
+            int(saved["height"]),
+            0x0004 | SWP_SHOWWINDOW,  # SWP_NOZORDER | SWP_SHOWWINDOW
+        )
     return True
 
 

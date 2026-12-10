@@ -104,7 +104,8 @@
             <button type="button" id="btn-undo" class="menu-item-btn" disabled><span>↶ Deshacer cambio</span><kbd>Ctrl+Z</kbd></button>
             <button type="button" id="btn-ats-audit" class="menu-item-btn"><span>🛡 Auditor ATS &amp; Oferta</span></button>
             <button type="button" id="btn-backups" class="menu-item-btn"><span>💾 Respaldos, JSON y Excel</span></button>
-            <button type="button" id="btn-open-ai-modal" class="menu-item-btn"><span>⚙ Configurar IA · SenseNova</span></button>
+            <button type="button" id="btn-open-ai-modal" class="menu-item-btn"><span>⚙ Configurar IA · Multi-IA</span></button>
+            <button type="button" id="btn-open-byok-modal" class="menu-item-btn"><span>🔐 Mis claves API (Avanzado)</span></button>
             <button type="button" id="btn-device-code" class="menu-item-btn"><span>🔑 Código de este equipo</span></button>
             <button type="button" id="btn-check-updates" class="menu-item-btn"><span>🔄 Buscar actualizaciones</span><span id="app-version-tag" class="mini-badge">v2.2.0</span></button>
             <div class="menu-divider"></div>
@@ -140,6 +141,12 @@
               </button>
               <button type="button" id="btn-open-job-search" class="menu-item-btn" role="menuitem">
                 <span>🧭 Mapeo laboral (Chile)</span>
+              </button>
+              <button type="button" id="btn-open-quick-adapt" class="menu-item-btn" role="menuitem">
+                <span>🎯 Adaptar a oferta (PDF 1 clic)</span>
+              </button>
+              <button type="button" id="btn-open-career-hub" class="menu-item-btn" role="menuitem">
+                <span>📋 Central de Empleo (CRM, Bolsas, Radar)</span>
               </button>
             </div>
           </div>
@@ -587,7 +594,7 @@
         <!-- NAVEGADOR EN TIEMPO REAL TIPO PHOTOSHOP (VISTA DE LEJOS) -->
         <div class="preview-minimap-wrap" id="preview-minimap-wrap">
           <button type="button" id="btn-minimap-toggle" class="minimap-reopen-btn hidden" title="Mostrar navegador en tiempo real">Nav</button>
-          <div class="preview-minimap" id="preview-minimap" data-size="md">
+          <div class="preview-minimap vp-hidden" id="preview-minimap" data-size="md">
             <div class="minimap-head">
               <span>Nav</span>
               <div class="minimap-margin-bars" id="minimap-margin-bars" role="group" aria-label="Márgenes laterales">
@@ -596,7 +603,7 @@
                 <button type="button" class="nav-margin-bar" data-nav-margin="extra_wide" title="Márgenes: Extra Amplios"></button>
               </div>
               <div class="minimap-head-right">
-                <button type="button" id="btn-minimap-vp-toggle" class="minimap-vp-dot-btn active" title="Mostrar u ocultar el recuadro celeste de vista">ON</button>
+                <button type="button" id="btn-minimap-vp-toggle" class="minimap-vp-dot-btn" title="Mostrar u ocultar el recuadro celeste de vista">OFF</button>
                 <button type="button" id="btn-minimap-size" class="minimap-size-btn" title="Cambiar tamaño del navegador (S / M / L)">M</button>
                 <span id="minimap-zoom-label">100%</span>
                 <button type="button" id="btn-minimap-close" class="icon-btn" title="Ocultar navegador">×</button>
@@ -654,17 +661,24 @@
             <button type="button" id="btn-run-audit" class="secondary-btn">Actualizar Auditoría</button>
           </div>
           <div id="audit-checks" class="audit-checks-list"></div>
+          <div id="audit-robot-view" class="robot-view-card hidden"></div>
           <h4 style="margin-top:14px;">Texto en orden de lectura extraído por PyMuPDF</h4>
           <pre id="audit-raw-text" class="audit-raw-pre"></pre>
         </div>
         <div class="ats-jd-col">
           <h4>Comparar contra Oferta Laboral</h4>
-          <p class="hint-text">Pega la descripción de la vacante para medir cobertura de palabras clave técnicas y detectar términos faltantes.</p>
-          <textarea id="inp-jd-text" rows="7" placeholder="Pega aquí el texto de la oferta laboral (requisitos, herramientas, responsabilidades)..."></textarea>
-          <div class="btn-row" style="margin-top:8px;">
-            <button type="button" id="btn-match-jd" class="cta-btn small">Analizar Coincidencia</button>
+          <p class="hint-text">Pega el enlace o la descripción de la vacante para medir palabras clave, simular el filtro ATS con IA y adaptar tu CV en 1 clic.</p>
+          <div class="url-fetch-row">
+            <input id="inp-jd-url" type="url" placeholder="https://www.trabajando.cl/trabajo/... (opcional: leer desde URL)">
+            <button type="button" id="btn-jd-fetch-url" class="secondary-btn">🌐 Leer URL</button>
+          </div>
+          <textarea id="inp-jd-text" rows="6" placeholder="Pega aquí el texto de la oferta laboral (requisitos, herramientas, responsabilidades)..."></textarea>
+          <div class="btn-row wrap-row" style="margin-top:8px;">
+            <button type="button" id="btn-match-jd" class="secondary-btn">Analizar Coincidencia</button>
+            <button type="button" id="btn-semantic-jd" class="cta-btn small">🤖 Análisis Semántico IA</button>
           </div>
           <div id="jd-match-results" class="jd-results hidden"></div>
+          <div id="jd-semantic-results" class="jd-results hidden"></div>
         </div>
       </div>
     </div>
@@ -1136,14 +1150,14 @@
   <div id="modal-ai-settings" class="modal-backdrop hidden">
     <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Configuración de SenseNova IA">
       <div class="modal-header">
-        <h3>⚙ Asistente SenseNova IA</h3>
+        <h3>⚙ Asistente Multi-IA</h3>
         <div class="btn-row">
           <button type="button" id="btn-ai-refresh" class="secondary-btn" title="Actualizar modelos disponibles">↻ Actualizar</button>
           <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-ai-settings">✕</button>
         </div>
       </div>
       <div class="modal-body">
-        <p class="hint-text">Conectado a SenseNova (OpenAI-compatible) para traducción ES→EN/PT, sugerencias y lectura automática de PDF/Word.</p>
+        <p class="hint-text">Elige <strong>Rotación Inteligente (Multi-IA)</strong> para intercalar automáticamente entre proveedores gratuitos (SenseNova, Mistral, OpenRouter y Groq) o selecciona uno específico.</p>
         <div class="form-grid">
           <div class="field">
             <label for="sel-ai-provider">Proveedor</label>
@@ -1197,16 +1211,26 @@
         <div id="job-search-meta" class="ai-modal-meta"></div>
 
         <div id="job-search-lock" class="job-lock-box">
-          <h4>🔒 Acceso protegido</h4>
-          <p class="hint-text">Ingresa la contraseña de acceso para usar el buscador de empleo (solo se solicita una vez en este navegador).</p>
-          <div class="btn-row" style="margin-top:8px;">
-            <input id="inp-job-pin" type="text" inputmode="numeric" autocomplete="off" class="pin-masked-input" placeholder="Contraseña..." style="max-width:190px;">
-            <button type="button" id="btn-job-unlock" class="cta-btn small">Desbloquear</button>
+          <h4>🔑 Activa el Mapeo Laboral con tu clave gratuita</h4>
+          <p class="hint-text">
+            Este equipo aún no tiene configurada una clave de <strong>Google Gemini</strong> (necesaria para evaluar y rankear ofertas en Chile).
+            Puedes crear tu propia clave gratuita o solicitar un archivo de activación Full enviando el código de tu equipo.
+          </p>
+          <div class="ai-callout" style="margin-top:8px;">
+            <strong>APIs gratuitas recomendadas para activar todas las funciones:</strong>
+            <ul class="suggest-list" style="margin:6px 0 0 18px;">
+              <li><strong>Google Gemini</strong> (<code>aistudio.google.com</code>): desbloquea <em>Mapeo Laboral (Chile)</em> con capa gratuita diaria.</li>
+              <li><strong>Mistral AI</strong> (<code>console.mistral.ai</code>) o <strong>OpenRouter <code>:free</code></strong> / <strong>Groq</strong>: ideales para Multi-IA (traducir, adaptar CV a PDF 1 clic, análisis semántico, kit y entrevista).</li>
+            </ul>
           </div>
-          <div id="job-lock-error" class="muted-small" style="color:#f87171; margin-top:6px;"></div>
+          <div class="btn-row wrap-row" style="margin-top:10px;">
+            <button type="button" id="btn-job-open-byok" class="cta-btn small">🔐 Ingresar mis claves API gratis</button>
+            <button type="button" id="btn-job-open-device-code" class="secondary-btn">🔑 Ver código de este equipo</button>
+          </div>
         </div>
 
         <div id="job-search-content" class="hidden">
+          <div id="job-timing-banner" class="timing-banner hidden"></div>
           <div class="form-grid job-search-grid">
             <div class="field">
               <label for="inp-job-sal-min">Sueldo mín. esperado (CLP)</label>
@@ -1217,8 +1241,16 @@
               <input id="inp-job-sal-max" type="number" min="0" step="50000" placeholder="Ej. 4500000">
             </div>
             <div class="field">
-              <label for="inp-job-max-days">Antigüedad máxima (días)</label>
-              <input id="inp-job-max-days" type="number" min="1" max="90" value="21">
+              <div class="label-row">
+                <label for="inp-job-max-days">Antigüedad máx. (días)</label>
+                <div class="quick-age-pills" role="group" aria-label="Filtros rápidos de antigüedad">
+                  <button type="button" class="age-chip" data-age-days="1">24h</button>
+                  <button type="button" class="age-chip" data-age-days="3">3d</button>
+                  <button type="button" class="age-chip" data-age-days="7">7d</button>
+                  <button type="button" class="age-chip active" data-age-days="14">14d</button>
+                </div>
+              </div>
+              <input id="inp-job-max-days" type="number" min="1" max="90" value="14">
             </div>
             <div class="field">
               <label for="sel-job-modality">Modalidad</label>
@@ -1227,6 +1259,14 @@
                 <option value="presencial">Presencial</option>
                 <option value="hibrido">Híbrido</option>
                 <option value="remoto">Remoto</option>
+              </select>
+            </div>
+            <div class="field span-2">
+              <label for="sel-job-sort">Ordenar resultados por</label>
+              <select id="sel-job-sort">
+                <option value="match" selected>Mayor compatibilidad (%)</option>
+                <option value="freshness">Más recientes primero</option>
+                <option value="strategic">Score Estratégico (Match + Frescura + Cercanía)</option>
               </select>
             </div>
             <div class="field span-2">
@@ -1259,10 +1299,16 @@
             </div>
           </div>
 
-          <label class="checkbox-inline" style="margin-top:8px; display:flex; align-items:center; gap:7px; font-size:12px;">
-            <input id="chk-job-exceptions" type="checkbox" checked>
-            <span>Permitir excepciones sobre 3 semanas si destaca por buen sueldo o cercanía a Santiago Centro</span>
-          </label>
+          <div class="btn-row wrap-row" style="margin-top:8px; gap:14px;">
+            <label class="checkbox-inline" style="display:flex; align-items:center; gap:7px; font-size:12px;">
+              <input id="chk-job-exceptions" type="checkbox" checked>
+              <span>Permitir excepciones de hasta +7 días si destaca por buen sueldo o cercanía a Santiago Centro</span>
+            </label>
+            <label class="checkbox-inline" style="display:flex; align-items:center; gap:7px; font-size:12px;">
+              <input id="chk-job-hide-known" type="checkbox" checked>
+              <span>Ocultar ofertas ya guardadas/postuladas en mi CRM</span>
+            </label>
+          </div>
           <p class="hint-text" style="margin-top:6px;">
             Avisos sin renta muestran <strong>Sueldo no especificado</strong>. Distancia y tiempo estimados desde tu dirección al sector de la oferta.
           </p>
@@ -1290,13 +1336,171 @@
         <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-job-adapt">✕</button>
       </div>
       <div class="modal-body">
-        <p class="hint-text">Esta propuesta <strong>no modifica ni guarda cambios</strong> en tu currículum principal.</p>
+        <p class="hint-text">Esta propuesta <strong>no modifica ni guarda cambios</strong> en tu currículum base; exporta un PDF ATS específico para esta postulación.</p>
+        <div id="job-adapt-input-box" class="job-adapt-input-box hidden">
+          <div class="url-fetch-row">
+            <input id="inp-adapt-url" type="url" placeholder="https://... (opcional: leer oferta automáticamente)">
+            <button type="button" id="btn-adapt-fetch-url" class="secondary-btn">🌐 Leer URL</button>
+          </div>
+          <div class="form-grid" style="margin-top:6px;">
+            <div class="field">
+              <label for="inp-adapt-title">Cargo objetivo</label>
+              <input id="inp-adapt-title" type="text" placeholder="Ej. Analista de Control de Gestión">
+            </div>
+            <div class="field">
+              <label for="inp-adapt-company">Empresa (para el nombre del PDF)</label>
+              <input id="inp-adapt-company" type="text" placeholder="Ej. CCU / Banco de Chile">
+            </div>
+            <div class="field span-2">
+              <label for="inp-adapt-desc">Descripción / requisitos de la oferta</label>
+              <textarea id="inp-adapt-desc" rows="5" placeholder="Pega aquí el aviso laboral completo o cárgalo desde la URL arriba..."></textarea>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:8px;">
+            <button type="button" id="btn-adapt-generate" class="cta-btn small">✨ Generar adaptación con Multi-IA</button>
+          </div>
+        </div>
         <div id="job-adapt-status" class="muted-small" style="margin-bottom:8px;"></div>
         <div id="job-adapt-output" class="job-adapt-preview"></div>
       </div>
       <div class="modal-footer">
         <button type="button" id="btn-job-adapt-copy" class="secondary-btn hidden">📋 Copiar resumen</button>
+        <button type="button" id="btn-job-adapt-download-pdf" class="cta-btn small hidden">⬇ Descargar PDF ATS adaptado (1 clic)</button>
         <button type="button" class="ghost-btn" data-close="modal-job-adapt">Descartar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CENTRAL DE EMPLEO (CRM, TIMING, BOLSAS, RADAR, COMPARADOR) -->
+  <div id="modal-career-hub" class="modal-backdrop hidden">
+    <div class="modal-box modal-xl" role="dialog" aria-modal="true" aria-label="Central de Empleo">
+      <div class="modal-header">
+        <h3>📋 Central de Empleo · Estrategia, Volumen y Seguimiento</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-career-hub">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="hub-timing-banner" class="timing-banner"></div>
+
+        <div class="hub-tabs" role="tablist" aria-label="Módulos de la Central de Empleo">
+          <button type="button" class="hub-tab-btn active" data-hub-tab="crm">📋 Mis Postulaciones (CRM)</button>
+          <button type="button" class="hub-tab-btn" data-hub-tab="boards">🏢 Bolsas Grandes Empresas</button>
+          <button type="button" class="hub-tab-btn" data-hub-tab="radar">📡 Radar Regional</button>
+          <button type="button" class="hub-tab-btn" data-hub-tab="compare">⚖️ Comparador de Ofertas</button>
+        </div>
+
+        <!-- TAB 1: CRM Y SPRINT DIARIO -->
+        <section id="hub-pane-crm" class="hub-pane active">
+          <div class="hub-metrics-grid">
+            <div class="hub-metric-card hub-goal-card">
+              <div class="hub-goal-head">
+                <strong>Meta Sprint Hoy</strong>
+                <div class="hub-goal-edit">
+                  <span id="hub-sprint-ratio">0 / 10</span>
+                  <input id="inp-hub-daily-goal" type="number" min="1" max="50" value="10" title="Meta diaria de postulaciones">
+                  <button type="button" id="btn-hub-save-goal" class="secondary-btn">Fijar</button>
+                </div>
+              </div>
+              <div class="progress-track"><div id="hub-sprint-fill" class="progress-fill"></div></div>
+            </div>
+            <div class="hub-metric-card"><span>Postuladas total</span><strong id="hub-m-total">0</strong></div>
+            <div class="hub-metric-card"><span>Tasa respuesta</span><strong id="hub-m-resp">0%</strong></div>
+            <div class="hub-metric-card"><span>Tasa entrevistas</span><strong id="hub-m-int">0%</strong></div>
+            <div class="hub-metric-card"><span>Cola Domingo</span><strong id="hub-m-queue">0</strong></div>
+          </div>
+
+          <div class="hub-crm-toolbar">
+            <div class="hub-filter-pills" id="hub-status-filters">
+              <button type="button" class="age-chip active" data-crm-filter="all">Todas</button>
+              <button type="button" class="age-chip" data-crm-filter="queued">🕒 Cola Domingo</button>
+              <button type="button" class="age-chip" data-crm-filter="applied">✓ Postulado</button>
+              <button type="button" class="age-chip" data-crm-filter="screening">📞 Contacto/Test</button>
+              <button type="button" class="age-chip" data-crm-filter="interview">🎤 Entrevista</button>
+              <button type="button" class="age-chip" data-crm-filter="offer">🏆 Oferta</button>
+            </div>
+            <button type="button" id="btn-hub-toggle-add" class="secondary-btn">+ Registrar postulación manual</button>
+          </div>
+
+          <div id="hub-add-form" class="job-adapt-input-box hidden">
+            <div class="form-grid">
+              <div class="field"><label for="inp-crm-title">Cargo</label><input id="inp-crm-title" type="text" placeholder="Ej. Analista Administrativo"></div>
+              <div class="field"><label for="inp-crm-company">Empresa</label><input id="inp-crm-company" type="text" placeholder="Ej. CCU"></div>
+              <div class="field"><label for="inp-crm-portal">Portal</label><input id="inp-crm-portal" type="text" placeholder="Ej. Trabajando / LinkedIn / Web"></div>
+              <div class="field">
+                <label for="sel-crm-status">Estado inicial</label>
+                <select id="sel-crm-status">
+                  <option value="applied">Postulado</option>
+                  <option value="queued">Cola Domingo Tarde</option>
+                  <option value="screening">Contacto / Test</option>
+                  <option value="interview">Entrevista</option>
+                  <option value="offer">Oferta</option>
+                </select>
+              </div>
+              <div class="field span-2"><label for="inp-crm-url">URL de la oferta (opcional)</label><input id="inp-crm-url" type="url" placeholder="https://..."></div>
+            </div>
+            <div class="btn-row" style="margin-top:8px;">
+              <button type="button" id="btn-crm-save-new" class="cta-btn small">Guardar en CRM</button>
+            </div>
+          </div>
+
+          <div id="hub-crm-list" class="hub-crm-list"></div>
+        </section>
+
+        <!-- TAB 2: BOLSAS DIRECTAS GRANDES EMPRESAS -->
+        <section id="hub-pane-boards" class="hub-pane hidden">
+          <div class="url-fetch-row">
+            <input id="inp-boards-kw" type="text" placeholder="Palabra clave para pre-filtrar bolsas (ej. administracion, control gestion, solidworks)">
+            <button type="button" id="btn-boards-apply-kw" class="cta-btn small">Aplicar filtro</button>
+            <button type="button" id="btn-boards-from-cv" class="secondary-btn">Usar mi Enfoque</button>
+          </div>
+          <div id="hub-boards-sectors" class="hub-filter-pills" style="margin-bottom:10px;"></div>
+          <div id="hub-boards-grid" class="hub-boards-grid"></div>
+        </section>
+
+        <!-- TAB 3: RADAR REGIONAL -->
+        <section id="hub-pane-radar" class="hub-pane hidden">
+          <p class="hint-text">Escanea los 6 portales chilenos gratuitos en vivo (sin gastar cuota de Gemini ni Tavily) para ver dónde se concentra la demanda real de tu perfil.</p>
+          <div class="url-fetch-row">
+            <input id="inp-radar-kw" type="text" placeholder="Palabras clave (separadas por coma, ej: administracion, logistica, excel)">
+            <input id="inp-radar-home" type="text" placeholder="Tu ciudad/comuna actual" style="max-width:210px;">
+            <button type="button" id="btn-radar-run" class="cta-btn small">📡 Escanear demanda (Gratis)</button>
+          </div>
+          <div id="hub-radar-status" class="muted-small" style="margin-bottom:8px;"></div>
+          <div id="hub-radar-output" class="hub-radar-output"></div>
+        </section>
+
+        <!-- TAB 4: COMPARADOR DE OFERTAS FINALES -->
+        <section id="hub-pane-compare" class="hub-pane hidden">
+          <p class="hint-text">Compara hasta 4 ofertas finales ponderando <strong>sueldo líquido</strong>, <strong>horas mensuales de traslado (ida y vuelta)</strong>, modalidad y beneficios.</p>
+          <div class="btn-row wrap-row" style="margin-bottom:8px;">
+            <button type="button" id="btn-compare-add-row" class="secondary-btn">+ Agregar opción</button>
+            <button type="button" id="btn-compare-load-crm" class="secondary-btn">Cargar desde CRM (Entrevista/Oferta)</button>
+            <button type="button" id="btn-compare-run" class="cta-btn small">⚖️ Calcular mejor opción</button>
+          </div>
+          <div id="hub-compare-rows" class="hub-compare-rows"></div>
+          <div id="hub-compare-results" class="hub-compare-results"></div>
+        </section>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Tus postulaciones y metas se guardan localmente en <code>data/applications.json</code>.</span>
+        <button type="button" class="ghost-btn" data-close="modal-career-hub">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SUB-MODAL: KIT DE POSTULACIÓN Y PREPARADOR DE ENTREVISTA IA -->
+  <div id="modal-career-ai" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Asistente de Postulación y Entrevista">
+      <div class="modal-header">
+        <h3 id="career-ai-title">💬 Kit de Postulación</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-career-ai">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="career-ai-status" class="muted-small" style="margin-bottom:8px;"></div>
+        <div id="career-ai-output" class="job-adapt-preview"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-career-ai-copy" class="secondary-btn hidden">📋 Copiar todo</button>
+        <button type="button" class="ghost-btn" data-close="modal-career-ai">Cerrar</button>
       </div>
     </div>
   </div>
@@ -1323,6 +1527,76 @@
     </div>
   </div>
 
+  <!-- MODAL: MIS CLAVES API PROPIAS (BYOK AVANZADO) -->
+  <div id="modal-byok-keys" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg" role="dialog" aria-modal="true" aria-label="Mis claves API propias">
+      <div class="modal-header">
+        <h3>🔐 Mis claves API (Avanzado)</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-byok-keys">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint-text">
+          Opcional: agrega tus propias claves gratuitas para ampliar o usar tu propia cuota de IA.
+          Se guardan <strong>únicamente de forma local en tu computador</strong> (<code>%LOCALAPPDATA%\CVStudio\.env</code>) y nunca se suben ni se exportan en el CV.
+          Deja un campo vacío para mantener su valor actual.
+        </p>
+        <div class="ai-callout" style="margin-bottom:10px;">
+          <strong>¿Qué APIs gratuitas conviene configurar si no tienes archivo activador?</strong>
+          <ul class="suggest-list" style="margin:5px 0 0 18px;">
+            <li><strong>Google Gemini</strong> (<code>aistudio.google.com</code>): necesaria para usar <em>Mapeo Laboral (Chile)</em>.</li>
+            <li><strong>Mistral AI</strong> (<code>console.mistral.ai</code>): cuota gratuita generosa para adaptar CV, traducir y sugerencias.</li>
+            <li><strong>OpenRouter</strong> (<code>openrouter.ai</code>) o <strong>Groq</strong> (<code>console.groq.com</code>): suman modelos gratis extra (NVIDIA, Meta, Google) a la Rotación Multi-IA.</li>
+          </ul>
+        </div>
+        <div class="form-grid" id="byok-fields-grid">
+          <div class="field span-2">
+            <div class="label-row">
+              <label for="inp-byok-MISTRAL_API_KEY">Mistral AI (<code>MISTRAL_API_KEY</code>)</label>
+              <button type="button" class="link-btn byok-clear-btn" data-byok-clear="MISTRAL_API_KEY">Limpiar</button>
+            </div>
+            <input id="inp-byok-MISTRAL_API_KEY" type="text" autocomplete="off" class="pin-masked-input" placeholder="Sin configurar">
+          </div>
+          <div class="field span-2">
+            <div class="label-row">
+              <label for="inp-byok-OPENROUTER_API_KEY">OpenRouter Free (<code>OPENROUTER_API_KEY</code>)</label>
+              <button type="button" class="link-btn byok-clear-btn" data-byok-clear="OPENROUTER_API_KEY">Limpiar</button>
+            </div>
+            <input id="inp-byok-OPENROUTER_API_KEY" type="text" autocomplete="off" class="pin-masked-input" placeholder="Sin configurar">
+          </div>
+          <div class="field span-2">
+            <div class="label-row">
+              <label for="inp-byok-GROQ_API_KEY">Groq Cloud (<code>GROQ_API_KEY</code>)</label>
+              <button type="button" class="link-btn byok-clear-btn" data-byok-clear="GROQ_API_KEY">Limpiar</button>
+            </div>
+            <input id="inp-byok-GROQ_API_KEY" type="text" autocomplete="off" class="pin-masked-input" placeholder="Sin configurar">
+          </div>
+          <div class="field span-2">
+            <div class="label-row">
+              <label for="inp-byok-GEMINI_API_KEY">Google Gemini (<code>GEMINI_API_KEY</code>)</label>
+              <button type="button" class="link-btn byok-clear-btn" data-byok-clear="GEMINI_API_KEY">Limpiar</button>
+            </div>
+            <input id="inp-byok-GEMINI_API_KEY" type="text" autocomplete="off" class="pin-masked-input" placeholder="Sin configurar">
+          </div>
+          <div class="field span-2">
+            <div class="label-row">
+              <label for="inp-byok-SENSENOVA_API_KEY">SenseNova API (<code>SENSENOVA_API_KEY</code>)</label>
+              <button type="button" class="link-btn byok-clear-btn" data-byok-clear="SENSENOVA_API_KEY">Limpiar</button>
+            </div>
+            <input id="inp-byok-SENSENOVA_API_KEY" type="text" autocomplete="off" class="pin-masked-input" placeholder="Sin configurar">
+          </div>
+        </div>
+        <div id="byok-status-msg" class="muted-small" style="margin-top:10px;"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Solo se almacenan en tu archivo .env local privado.</span>
+        <div class="btn-row">
+          <button type="button" class="ghost-btn" data-close="modal-byok-keys">Cerrar</button>
+          <button type="button" id="btn-byok-save" class="cta-btn small">💾 Guardar claves</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- AVISO DISCRETO DE ACTUALIZACIÓN EN ESQUINA -->
   <aside id="update-corner-card" class="update-corner-card hidden" role="status" aria-live="polite">
     <div class="update-corner-head">
@@ -1343,6 +1617,9 @@
 
   <!-- TOAST -->
   <div id="toast-container" class="toast-container"></div>
+
+  <!-- SUBTLE HOVER TOOLTIP -->
+  <div id="ui-hover-tooltip" class="ui-hover-tooltip hidden" role="tooltip" aria-hidden="true"></div>
 
   <script src="{{ url_for('static', filename='js/cv_renderer.js') }}"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>

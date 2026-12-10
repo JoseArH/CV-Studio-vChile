@@ -1,7 +1,7 @@
 {
-  "version": "2.6.1",
+  "version": "3.0.0",
   "recommended": true,
-  "notes": "Mejora para apertura en variedad de Navegadores.",
+  "notes": "Suite estratégica de empleo v3.0.0: Multi-IA con rotación inteligente y claves propias (BYOK), higiene CV Chile, Vista Robot y ATS semántico, adaptación PDF en 1 clic por oferta, Central de Empleos (CRM, Cola Domingo, Radar Regional y Bolsas Corporativas), Kit/Entrevista IA, tooltips y memoria de ventana.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }

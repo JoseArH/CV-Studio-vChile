@@ -112,7 +112,7 @@ UI_PALETTES = (
 FONT_SCALE_IDS = ("compact", "recommended", "large")
 SIDE_MARGIN_IDS = ("recommended", "wide", "extra_wide")
 SUPPORTED_LANGUAGES = ("es", "en", "pt")
-AI_PROVIDERS = ("sensenova", "custom")
+AI_PROVIDERS = ("auto", "sensenova", "mistral", "openrouter", "groq", "custom")
 DEFAULT_SENSENOVA_KEY = os.environ.get("SENSENOVA_API_KEY") or ""
 
 
@@ -152,7 +152,11 @@ def default_ai() -> dict[str, Any]:
         "providerId": "sensenova",
         "model": "sensenova-6.8-flash",
         "endpoints": {
+            "auto": "https://token.sensenova.ai/v1",
             "sensenova": "https://token.sensenova.ai/v1",
+            "mistral": "https://api.mistral.ai/v1",
+            "openrouter": "https://openrouter.ai/api/v1",
+            "groq": "https://api.groq.com/openai/v1",
             "custom": "http://127.0.0.1:8000/v1",
         },
         "timeoutSec": 120,

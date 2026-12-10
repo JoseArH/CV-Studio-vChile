@@ -197,7 +197,7 @@ def _extract_html_text(raw_html: str, max_chars: int = 2400) -> tuple[str, str]:
     return title, cleaned
 
 
-def fetch_offer_context(url: str) -> dict[str, Any]:
+def fetch_offer_context(url: str, max_chars: int = 2400) -> dict[str, Any]:
     """Intenta leer texto resumido de un enlace de oferta con protección SSRF."""
     clean_url = (url or "").strip()
     if not clean_url:
@@ -281,7 +281,7 @@ def fetch_offer_context(url: str) -> dict[str, Any]:
 
         encoding = resp.encoding or "utf-8"
         raw_text = b"".join(chunks).decode(encoding, errors="replace")
-        title, text = _extract_html_text(raw_text, max_chars=2400)
+        title, text = _extract_html_text(raw_text, max_chars=max(400, int(max_chars or 2400)))
         if len(text) < 40:
             return {
                 "ok": False,

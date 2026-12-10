@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import hmac
 import html
@@ -40,8 +41,8 @@ def _get_tavily_key() -> str:
 
 
 def is_job_search_configured() -> bool:
-    """True solo si este equipo tiene configuradas las claves Tier 1 en .env."""
-    return bool(_get_gemini_key() and _get_tavily_key() and (_load_dotenv_key("JOB_SEARCH_PASSWORD") or JOB_SEARCH_PASSWORD))
+    """True si este equipo tiene configurada una clave Gemini (activador Full o BYOK)."""
+    return bool(_get_gemini_key())
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 _MODEL_CACHE_TTL = 300.0
@@ -76,6 +77,10 @@ CHILE_PORTAL_DOMAINS: list[tuple[str, str]] = [
     ("getonbrd.com", "Get on Board"),
     ("linkedin.com/jobs", "LinkedIn"),
     ("indeed.com", "Indeed"),
+    ("airavirtual.com", "AIRA"),
+    ("myworkdayjobs.com", "Workday"),
+    ("buk.cl", "Buk"),
+    ("rankmi.com", "Rankmi"),
 ]
 
 _BROWSER_HEADERS = {
@@ -158,7 +163,49 @@ _CHILE_COMUNA_COORDS: dict[str, tuple[float, float]] = {
     "iquique": (-20.2307, -70.1357),
     "arica": (-18.4783, -70.3126),
     "copiapo": (-27.3668, -70.3322),
+    "villarrica": (-39.2857, -72.2279),
+    "pucon": (-39.2822, -71.9543),
+    "puerto varas": (-41.3195, -72.9854),
+    "los angeles": (-37.4689, -72.3527),
+    "curico": (-34.9828, -71.2394),
+    "linares": (-35.8454, -71.5979),
+    "castro": (-42.4824, -73.7643),
+    "ancud": (-41.8697, -73.8203),
+    "punta arenas": (-53.1638, -70.9171),
+    "coyhaique": (-45.5752, -72.0662),
+    "ovalle": (-30.6011, -71.1995),
+    "quillota": (-32.8833, -71.2489),
+    "san antonio": (-33.5933, -71.6075),
+    "san felipe": (-32.7498, -70.7258),
+    "los andes": (-32.8337, -70.5983),
+    "coronel": (-37.0167, -73.1333),
+    "san pedro de la paz": (-36.8408, -73.1031),
+    "chiguayante": (-36.9256, -73.0283),
+    "talagante": (-33.6639, -70.9272),
+    "penaflor": (-33.6061, -70.8764),
+    "buin": (-33.7333, -70.7500),
+    "melipilla": (-33.6891, -71.2153),
+    "angol": (-37.7989, -72.7086),
+    "victoria": (-38.2333, -72.3333),
+    "lautaro": (-38.5333, -72.4333),
+    "constitucion": (-35.3333, -72.4167),
+    "cauquenes": (-35.9667, -72.3167),
+    "san javier": (-35.5950, -71.7350),
+    "molina": (-35.1167, -71.2833),
+    "vallenar": (-28.5762, -70.7594),
 }
+
+
+def estimate_travel_minutes_bounds(km: float, transport_mode: str = "transit") -> tuple[int, int]:
+    dist = max(0.5, float(km))
+    mode = "car" if str(transport_mode or "").strip().lower() in ("car", "auto") else "transit"
+    if mode == "car":
+        min_m = max(5, round(dist * 1.8))
+        max_m = max(min_m + 5, round(dist * 3.0))
+    else:
+        min_m = max(8, round(dist * 3.0))
+        max_m = max(min_m + 8, round(dist * 4.8))
+    return (int(min_m), int(max_m))
 
 
 def _norm_place_text(value: str) -> str:
@@ -177,14 +224,7 @@ def _format_duration_token(minutes: int) -> str:
 
 def estimate_travel_time_range(km: float, transport_mode: str = "transit") -> str:
     """Devuelve rango compacto de tiempo de viaje estimado (ej. '1h–1h 36m' o '25–40 min')."""
-    dist = max(0.5, float(km))
-    mode = "car" if str(transport_mode or "").strip().lower() in ("car", "auto") else "transit"
-    if mode == "car":
-        min_m = max(5, round(dist * 1.8))
-        max_m = max(min_m + 5, round(dist * 3.0))
-    else:
-        min_m = max(8, round(dist * 3.0))
-        max_m = max(min_m + 8, round(dist * 4.8))
+    min_m, max_m = estimate_travel_minutes_bounds(km, transport_mode)
 
     if max_m < 60:
         return f"{min_m}–{max_m} min"
@@ -1082,6 +1122,7 @@ def _fetch_tavily_chile_portals(terms: list[str], include_bne: bool = True) -> t
     calls: list[tuple[list[str], str, int, list[dict[str, str]]]] = [
         (["laborum.cl"], q_laborum, 8, other_items),
         (["cl.indeed.com", "cl.linkedin.com", "trabajosdiarios.cl"], q_others, 8, other_items),
+        (["airavirtual.com", "myworkdayjobs.com", "buk.cl", "rankmi.com"], q_others, 6, other_items),
     ]
     if include_bne:
         calls.append((["bne.gob.cl", "bne.cl"], q_bne, 6, bne_items))
@@ -1504,7 +1545,8 @@ def _build_ranking_prompt(
 ) -> str:
     sal_min = filters.get("salaryMin") or ""
     sal_max = filters.get("salaryMax") or ""
-    max_days = int(filters.get("maxAgeDays") or 21)
+    max_days = int(filters.get("maxAgeDays") or 14)
+    exc_max_days = max_days + 7
     allow_exc = bool(filters.get("allowExceptions", True))
     home_addr = str(filters.get("homeAddress") or "").strip()
     max_km = filters.get("maxDistanceKm") or ""
@@ -1516,9 +1558,9 @@ def _build_ranking_prompt(
         "2. Sueldo: Si el aviso NO indica renta/sueldo, NO lo descartes; coloca exactamente \"Sueldo no especificado\" en salaryText.",
         f"3. Antigüedad: Tope preferido {max_days} días. "
         + (
-            "Si un aviso supera ese plazo pero destaca por sueldo atractivo o cercanía a Santiago Centro, inclúyelo con isExceptionHighlight=true e indica en exceptionReason el motivo breve ('Sueldo atractivo', 'Cercanía' o 'Sueldo atractivo y cercanía'; si no es excepción, deja null)."
+            f"Si un aviso supera {max_days} días pero NO excede el límite máximo absoluto de {exc_max_days} días (+7 días) y destaca por sueldo atractivo o cercanía, inclúyelo con isExceptionHighlight=true e indica en exceptionReason el motivo breve ('Sueldo atractivo', 'Cercanía' o 'Sueldo atractivo y cercanía'; si no es excepción, deja null). Descarta cualquier aviso con más de {exc_max_days} días."
             if allow_exc
-            else "Descarta avisos claramente más antiguos que el tope."
+            else f"Descarta avisos con más de {max_days} días."
         ),
         (
             f"4. Distancia aproximada: El postulante vive cerca de \"{home_addr}\""
@@ -1602,7 +1644,7 @@ def _enrich_jobs_with_distance_and_time(
     jobs: list[dict[str, Any]],
     filters: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Calcula km reales (Haversine) y rango de tiempo estimado según el medio de transporte."""
+    """Calcula km reales (Haversine), tiempo estimado y semáforo de comodidad de traslado."""
     home_coords = _resolve_home_coords(filters)
     transport_mode = str(filters.get("transportMode") or "transit").strip().lower()
     if transport_mode not in ("transit", "car"):
@@ -1614,6 +1656,9 @@ def _enrich_jobs_with_distance_and_time(
             job["distanceKm"] = None
             job["travelTimeText"] = None
             job["distanceKmApprox"] = None
+            job["travelMinMinutes"] = 0
+            job["travelMaxMinutes"] = 0
+            job["commuteTier"] = "remote"
             continue
 
         km: float | None = None
@@ -1632,14 +1677,197 @@ def _enrich_jobs_with_distance_and_time(
                     km = None
 
         if km is not None:
+            min_m, max_m = estimate_travel_minutes_bounds(km, transport_mode)
             t_range = estimate_travel_time_range(km, transport_mode)
             job["distanceKm"] = km
             job["travelTimeText"] = t_range
             job["distanceKmApprox"] = f"~{km:.1f} km ({t_range})"
+            job["travelMinMinutes"] = min_m
+            job["travelMaxMinutes"] = max_m
+            job["commuteTier"] = "green" if max_m <= 35 else ("yellow" if max_m <= 55 else "red")
         else:
             job["distanceKm"] = None
             job["travelTimeText"] = None
+            job["travelMinMinutes"] = None
+            job["travelMaxMinutes"] = None
+            job["commuteTier"] = "unknown"
     return jobs
+
+
+_MONTHS_ES: dict[str, int] = {
+    "ene": 1, "enero": 1,
+    "feb": 2, "febrero": 2,
+    "mar": 3, "marzo": 3,
+    "abr": 4, "abril": 4,
+    "may": 5, "mayo": 5,
+    "jun": 6, "junio": 6,
+    "jul": 7, "julio": 7,
+    "ago": 8, "agosto": 8,
+    "sep": 9, "sept": 9, "septiembre": 9, "setiembre": 9,
+    "oct": 10, "octubre": 10,
+    "nov": 11, "noviembre": 11,
+    "dic": 12, "diciembre": 12,
+}
+_MONTH_NAMES_ES = (
+    "", "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+)
+
+
+def _parse_offer_date(published_text: str, ref_date: dt.date | None = None) -> dt.date | None:
+    low = _norm_place_text(published_text)
+    if not low:
+        return None
+    today = ref_date or dt.date.today()
+
+    # ISO YYYY-MM-DD
+    m_iso = re.search(r"\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", low)
+    if m_iso:
+        try:
+            return dt.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+        except ValueError:
+            pass
+
+    # DD/MM/YYYY or DD-MM-YYYY
+    m_dmy = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b", low)
+    if m_dmy:
+        try:
+            return dt.date(int(m_dmy.group(3)), int(m_dmy.group(2)), int(m_dmy.group(1)))
+        except ValueError:
+            pass
+
+    # "24 de noviembre de 2026" or "24 nov 2026" or "24 de noviembre"
+    m_es = re.search(
+        r"\b(\d{1,2})\s*(?:de\s+)?([a-z]{3,12})(?:\s*(?:de|del)?\s*(20\d{2}))?\b",
+        low,
+    )
+    if m_es:
+        mon_num = _MONTHS_ES.get(m_es.group(2))
+        if mon_num:
+            day_num = int(m_es.group(1))
+            year_num = int(m_es.group(3)) if m_es.group(3) else today.year
+            try:
+                cand = dt.date(year_num, mon_num, day_num)
+                if not m_es.group(3) and cand > today:
+                    cand = dt.date(year_num - 1, mon_num, day_num)
+                return cand
+            except ValueError:
+                pass
+    return None
+
+
+def _estimate_offer_age_days(published_text: str, ref_date: dt.date | None = None) -> int | None:
+    low = _norm_place_text(published_text)
+    if not low:
+        return None
+    if any(tok in low for tok in ("hoy", "hora", "horas", "minuto", "minutos", "ayer", "recien")):
+        return 0 if "ayer" not in low else 1
+    m_d = re.search(r"(\d+)\s*d[ií]a", low)
+    if m_d:
+        return int(m_d.group(1))
+    m_s = re.search(r"(\d+)\s*semana", low)
+    if m_s:
+        return int(m_s.group(1)) * 7
+    m_m = re.search(r"(\d+)\s*mes", low)
+    if m_m:
+        return int(m_m.group(1)) * 30
+    parsed_date = _parse_offer_date(published_text, ref_date=ref_date)
+    if parsed_date is not None:
+        today = ref_date or dt.date.today()
+        return max(0, (today - parsed_date).days)
+    return None
+
+
+def _format_age_and_date(published_text: str, age_days: int | None, ref_date: dt.date | None = None) -> tuple[str, str]:
+    raw = str(published_text or "").strip()
+    today = ref_date or dt.date.today()
+    parsed_date = _parse_offer_date(raw, ref_date=today)
+    if age_days is None:
+        return (raw or "Reciente", f"Publicado: {raw}" if raw else "Fecha de publicación no especificada")
+    if age_days == 0:
+        badge = "Hoy"
+    elif age_days == 1:
+        badge = "Hace 1 día"
+    else:
+        badge = f"Hace {age_days} días"
+
+    if parsed_date is not None:
+        date_str = f"{parsed_date.day} de {_MONTH_NAMES_ES[parsed_date.month]} de {parsed_date.year}"
+    else:
+        approx_d = today - dt.timedelta(days=age_days)
+        date_str = f"{approx_d.day} de {_MONTH_NAMES_ES[approx_d.month]} de {approx_d.year}"
+    return (badge, f"Publicado: {date_str}")
+
+
+def _compute_strategic_score(job: dict[str, Any]) -> int:
+    match_score = float(job.get("matchScore") or 0)
+    age_days = _estimate_offer_age_days(str(job.get("publishedText") or ""))
+    if age_days is None:
+        freshness = 65.0
+    elif age_days <= 1:
+        freshness = 100.0
+    elif age_days <= 3:
+        freshness = 90.0
+    elif age_days <= 7:
+        freshness = 72.0
+    elif age_days <= 14:
+        freshness = 48.0
+    else:
+        freshness = 25.0
+
+    tier = job.get("commuteTier") or "unknown"
+    if tier in ("remote", "green"):
+        commute = 100.0
+    elif tier == "yellow":
+        commute = 70.0
+    elif tier == "red":
+        commute = 30.0
+    else:
+        commute = 60.0
+
+    return int(round(0.65 * match_score + 0.25 * freshness + 0.10 * commute))
+
+
+def _apply_filters_and_sort(jobs: list[dict[str, Any]], filters: dict[str, Any]) -> list[dict[str, Any]]:
+    try:
+        max_travel = int(filters.get("maxTravelMinutes") or 0)
+    except (TypeError, ValueError):
+        max_travel = 0
+    try:
+        max_days = int(filters.get("maxAgeDays") or 14)
+    except (TypeError, ValueError):
+        max_days = 14
+    allow_exc = bool(filters.get("allowExceptions", True))
+    exc_ceiling = max_days + 7 if allow_exc else max_days
+
+    filtered: list[dict[str, Any]] = []
+    for job in jobs:
+        pub_raw = str(job.get("publishedText") or "")
+        age_days = _estimate_offer_age_days(pub_raw)
+        job["ageDaysApprox"] = age_days
+        age_badge, pub_date_tip = _format_age_and_date(pub_raw, age_days)
+        job["ageBadgeText"] = age_badge
+        job["publishedDateText"] = pub_date_tip
+        if age_days is not None:
+            if age_days > exc_ceiling:
+                continue
+            if age_days > max_days and not job.get("isExceptionHighlight"):
+                continue
+        job["strategicScore"] = _compute_strategic_score(job)
+        if max_travel > 0:
+            tmax = job.get("travelMaxMinutes")
+            if tmax is not None and tmax > max_travel and job.get("commuteTier") != "remote":
+                continue
+        filtered.append(job)
+
+    sort_by = str(filters.get("sortBy") or "match").strip().lower()
+    if sort_by == "strategic":
+        filtered.sort(key=lambda j: (j.get("strategicScore") or 0, j.get("matchScore") or 0), reverse=True)
+    elif sort_by == "freshness":
+        filtered.sort(key=lambda j: (j.get("ageDaysApprox") if j.get("ageDaysApprox") is not None else 99, -(j.get("matchScore") or 0)))
+    else:
+        filtered.sort(key=lambda j: (j.get("matchScore") or 0, j.get("strategicScore") or 0), reverse=True)
+    return filtered
 
 
 def _bind_jobs_to_verified_listings(
@@ -1704,7 +1932,7 @@ def search_jobs_chile(
         parsed = _extract_json_object(raw_text)
         normalized = _normalize_jobs_payload(parsed)
         bound_jobs = _bind_jobs_to_verified_listings(normalized, web_listings)
-        jobs = _enrich_jobs_with_distance_and_time(bound_jobs, flt)
+        jobs = _apply_filters_and_sort(_enrich_jobs_with_distance_and_time(bound_jobs, flt), flt)
         return {
             "jobs": jobs,
             "model": model,
@@ -1733,7 +1961,7 @@ def search_jobs_chile(
     live_jobs = _filter_live_listings(raw_jobs, max_items=15)
     for job in live_jobs:
         job.pop("_verified_live", None)
-    jobs = _enrich_jobs_with_distance_and_time(live_jobs, flt)
+    jobs = _apply_filters_and_sort(_enrich_jobs_with_distance_and_time(live_jobs, flt), flt)
     if not jobs:
         raise JobSearchError(
             "Las ofertas devueltas no pasaron la verificación de vigencia (enlaces expirados o no encontrados). Intenta ampliar las palabras clave."
@@ -1797,4 +2025,116 @@ def adapt_cv_for_job_preview(
         "tailoredSummary": str(parsed.get("tailoredSummary") or "").strip()[:900],
         "keywordsToAdd": keywords,
         "bulletTips": tips,
+    }
+
+
+_RM_TOKENS = (
+    "santiago", "metropolitana", "providencia", "las condes", "vitacura", "nunoa", "maipu",
+    "quilicura", "pudahuel", "huechuraba", "renca", "san bernardo", "puente alto", "la florida",
+    "macul", "san miguel", "estacion central", "colina", "lampa", "penalolen", "cerrillos",
+    "talagante", "buin", "melipilla", "lo barnechea", "independencia", "recoleta",
+)
+
+_VALPO_BIOBIO_TOKENS = (
+    "valparaiso", "vina del mar", "quilpue", "concon", "quillota", "san antonio",
+    "concepcion", "talcahuano", "coronel", "san pedro de la paz", "chiguayante", "biobio", "bio bio",
+)
+
+
+def _classify_macro_zone(item: dict[str, Any], home_tokens: list[str]) -> str:
+    blob = _norm_place_text(f"{item.get('title', '')} {item.get('snippet', '')}")
+    if "remoto" in blob or "teletrabajo" in blob or "remote" in blob:
+        return "remote"
+    if home_tokens and any(tok in blob for tok in home_tokens):
+        return "home"
+    if any(tok in blob for tok in _RM_TOKENS):
+        return "rm"
+    if any(tok in blob for tok in _VALPO_BIOBIO_TOKENS):
+        return "valpo_biobio"
+    return "regions"
+
+
+def run_regional_radar(
+    resolved_cv: dict[str, Any],
+    keywords: list[str] | None = None,
+    home_location: str = "",
+) -> dict[str, Any]:
+    """Escanea demanda real en portales chilenos gratuitos sin gastar cuota de Gemini ni Tavily."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    profile = extract_cv_search_profile(resolved_cv)
+    clean_kws = [str(k).strip() for k in (keywords or []) if str(k).strip()]
+    terms = _expand_search_terms(clean_kws or profile.get("portalTerms") or [profile.get("primaryRole") or "administracion"], limit=6)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_ct = pool.submit(_fetch_chiletrabajos, terms, 10)
+        f_trab = pool.submit(_fetch_trabajando_api, terms, 18)
+        f_bne = pool.submit(_fetch_bne_api, terms, 16)
+        f_ep = pool.submit(_fetch_empleos_publicos, terms, 12)
+        f_comp = pool.submit(_fetch_computrabajo, terms, 10)
+        f_gob = pool.submit(_fetch_getonboard, terms, 8)
+        buckets = [
+            f_trab.result(),
+            f_bne.result(),
+            f_ct.result(),
+            f_ep.result(),
+            f_comp.result(),
+            f_gob.result(),
+        ]
+
+    seen_urls: set[str] = set()
+    all_items: list[dict[str, Any]] = []
+    for b in buckets:
+        for row in b or []:
+            u = str(row.get("url") or "").split("#")[0].rstrip("/")
+            if not u or u in seen_urls:
+                continue
+            seen_urls.add(u)
+            all_items.append(row)
+
+    home_raw = _norm_place_text(home_location or str((resolved_cv.get("personal") or {}).get("location") or ""))
+    home_tokens = [
+        tok.strip(",. ")
+        for tok in re.split(r"[,/\-]+", home_raw)
+        if len(tok.strip(",. ")) >= 4 and tok.strip(",. ") not in ("chile", "region", "comuna")
+    ]
+
+    zone_defs = [
+        ("home", f"Tu zona ({home_location.strip() or (resolved_cv.get('personal') or {}).get('location') or 'Local'})"),
+        ("rm", "Santiago / Región Metropolitana"),
+        ("valpo_biobio", "Valparaíso y Biobío"),
+        ("regions", "Otras Regiones (Norte / Sur)"),
+        ("remote", "100% Remoto / Teletrabajo"),
+    ]
+    grouped: dict[str, list[dict[str, Any]]] = {z[0]: [] for z in zone_defs}
+    for it in all_items:
+        z = _classify_macro_zone(it, home_tokens)
+        grouped[z].append(it)
+
+    total = len(all_items)
+    zones_out: list[dict[str, Any]] = []
+    for zid, label in zone_defs:
+        rows = grouped[zid]
+        pct = round((len(rows) / total) * 100, 1) if total > 0 else 0.0
+        zones_out.append({
+            "id": zid,
+            "label": label,
+            "count": len(rows),
+            "pct": pct,
+            "samples": [
+                {
+                    "title": r.get("title", ""),
+                    "url": r.get("url", ""),
+                    "portal": r.get("portal", ""),
+                    "snippet": r.get("snippet", ""),
+                }
+                for r in rows[:4]
+            ],
+        })
+
+    return {
+        "ok": True,
+        "termsUsed": terms,
+        "totalFound": total,
+        "zones": zones_out,
     }

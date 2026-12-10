@@ -1070,26 +1070,15 @@ def test_job_search_endpoints_and_ui_markers(isolated_env):
     assert any(m["id"] == "gemini-3.5-flash-lite" for m in models_data["models"])
     assert models_data["usage"]["models"]["gemini-3.5-flash-lite"]["remaining"] >= 0
 
-    bad_pin = requests.post(base_url + "/api/jobs/unlock", json={"pin": "0000"}, timeout=10)
-    assert bad_pin.status_code == 401
+    assert models_data["configured"] is True
 
-    good_pin = requests.post(base_url + "/api/jobs/unlock", json={"pin": "8554"}, timeout=10)
-    assert good_pin.status_code == 200
-    assert good_pin.json()["ok"] is True
-
-    no_pin_search = requests.post(
-        base_url + "/api/jobs/search",
-        json={"master": orig, "pin": "1111"},
-        timeout=10,
-    )
-    assert no_pin_search.status_code == 401
-
-    no_pin_geo = requests.get(base_url + "/api/jobs/geocode?q=nunoa&pin=1111", timeout=10)
-    assert no_pin_geo.status_code == 401
+    unlock_ok = requests.post(base_url + "/api/jobs/unlock", json={}, timeout=10)
+    assert unlock_ok.status_code == 200
+    assert unlock_ok.json()["ok"] is True
 
     kw_res = requests.post(
         base_url + "/api/jobs/keywords",
-        json={"master": orig, "pin": "8554", "providerId": "custom", "endpoints": {"custom": "http://127.0.0.1:59999/v1"}},
+        json={"master": orig, "providerId": "custom", "endpoints": {"custom": "http://127.0.0.1:59999/v1"}},
         timeout=15,
     )
     assert kw_res.status_code == 200
