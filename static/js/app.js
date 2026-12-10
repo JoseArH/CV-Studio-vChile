@@ -109,7 +109,16 @@
     if (!Array.isArray(m.sections)) m.sections = [];
     if (!Array.isArray(m.skills)) m.skills = [];
     if (!Array.isArray(m.presets) || !m.presets.length) {
-      m.presets = [{ id: "preset-integral", name: "Perfil Integral (Base)", description: "", overrides: {} }];
+      m.presets = [{ id: "preset-integral", name: "Enfoque Base", description: "", overrides: {} }];
+    } else {
+      m.presets.forEach((p) => {
+        if (p && p.id === "preset-integral") {
+          const cur = String(p.name || "").trim();
+          if (!cur || cur === "Perfil Importado (Base)" || cur === "Perfil Integral (Base)") {
+            p.name = "Enfoque Base";
+          }
+        }
+      });
     }
     if (!m.activePresetId) m.activePresetId = m.presets[0].id;
     if (!m.activeLanguage) m.activeLanguage = "es";
@@ -299,6 +308,22 @@
     return presets.find((p) => p.id === state.master.activePresetId) || presets[0] || null;
   }
 
+  const SHARED_CONTACT_FIELDS = new Set(["fullName", "phone", "email", "location", "linkedin", "website"]);
+
+  function isBasePreset(preset) {
+    const p = preset || getActivePreset();
+    return Boolean(!p || p.id === "preset-integral");
+  }
+
+  function getBaseSharedSections() {
+    const secs = state.master && Array.isArray(state.master.sections) ? state.master.sections : [];
+    return secs.filter((s) => s && s.sharedAcrossPresets === true);
+  }
+
+  function isSharedBaseSectionId(secId) {
+    return getBaseSharedSections().some((s) => s.id === secId);
+  }
+
   function isIndependentPreset(preset) {
     const p = preset || getActivePreset();
     if (!p || !p.overrides) return false;
@@ -335,6 +360,22 @@
       return ensureIndependentPresetStorage(preset).sections;
     }
     return (state.master && Array.isArray(state.master.sections) ? state.master.sections : []);
+  }
+
+  function getEditableSectionsView() {
+    const preset = getActivePreset();
+    const localSecs = getEditableSections();
+    if (!isIndependentPreset(preset)) return localSecs;
+    const excluded = new Set((preset.overrides && preset.overrides.excludedSharedSections) || []);
+    const shared = getBaseSharedSections().filter((s) => !excluded.has(s.id));
+    if (!shared.length) return localSecs;
+    const merged = localSecs.slice();
+    shared.forEach((bsec) => {
+      const idx = merged.findIndex((s) => s && s.id === bsec.id);
+      if (idx >= 0) merged[idx] = bsec;
+      else merged.push(bsec);
+    });
+    return merged;
   }
 
   function getEditableSkills() {
@@ -396,6 +437,10 @@
     const personal = m.personal || {};
     if (ov.personal && typeof ov.personal === "object") {
       for (const [k, v] of Object.entries(ov.personal)) {
+        if (SHARED_CONTACT_FIELDS.has(k)) {
+          if (!personal[k] && v) personal[k] = v;
+          continue;
+        }
         if (independent) {
           if (v !== null && v !== undefined) personal[k] = v;
         } else if (v !== null && v !== "") {
@@ -413,7 +458,16 @@
     if (tr && tr.qrLabel) qr.label = tr.qrLabel;
 
     const layout = m.layout || {};
-    let sections = Array.isArray(ov.sections) ? ov.sections : (m.sections || []);
+    let sections = Array.isArray(ov.sections) ? ov.sections.slice() : (m.sections || []);
+    if (Array.isArray(ov.sections)) {
+      const excluded = new Set(ov.excludedSharedSections || []);
+      const baseShared = (m.sections || []).filter((s) => s && s.sharedAcrossPresets === true && !excluded.has(s.id));
+      baseShared.forEach((bsec) => {
+        const idx = sections.findIndex((s) => s && s.id === bsec.id);
+        if (idx >= 0) sections[idx] = bsec;
+        else sections.push(bsec);
+      });
+    }
     if (tr && tr.sections) {
       for (const sec of sections) {
         const st = tr.sections[sec.id];
@@ -504,6 +558,14 @@
   }
 
   function findSecById(secId) {
+    const preset = getActivePreset();
+    if (isIndependentPreset(preset)) {
+      const excluded = new Set((preset.overrides && preset.overrides.excludedSharedSections) || []);
+      if (!excluded.has(secId)) {
+        const shared = getBaseSharedSections().find((s) => s.id === secId);
+        if (shared) return shared;
+      }
+    }
     return getEditableSections().find((s) => s.id === secId) || null;
   }
 
@@ -868,6 +930,14 @@
     const ov = (preset && preset.overrides) || {};
     const independent = isIndependentPreset(preset);
 
+    if (SHARED_CONTACT_FIELDS.has(field)) {
+      if (lang !== "es" && field === "location" && !independent) {
+        const tr = (state.master.translations && state.master.translations[lang] && state.master.translations[lang].personal) || {};
+        if (tr[field]) return tr[field];
+      }
+      return (state.master.personal && state.master.personal[field]) || "";
+    }
+
     if (independent) {
       if (ov.personal && ov.personal[field] !== undefined && ov.personal[field] !== null) {
         return ov.personal[field];
@@ -900,6 +970,17 @@
     const preset = getActivePreset();
     const isCustomPreset = preset && preset.id !== "preset-integral";
     const independent = isIndependentPreset(preset);
+
+    if (SHARED_CONTACT_FIELDS.has(field)) {
+      if (lang !== "es" && field === "location" && !independent) {
+        const en = ensureEnNode();
+        if (!en.personal) en.personal = {};
+        en.personal[field] = val;
+        return;
+      }
+      state.master.personal[field] = val;
+      return;
+    }
 
     if (independent) {
       const ov = ensureIndependentPresetStorage(preset);
@@ -934,40 +1015,44 @@
   function renderProfileTab() {
     const m = state.master;
     const preset = getActivePreset();
+    const isBase = isBasePreset(preset);
     const isCustomPreset = preset && preset.id !== "preset-integral";
     const independent = isIndependentPreset(preset);
 
     const pb = $("#preset-banner");
-    if (isCustomPreset || independent) {
-      pb.classList.remove("hidden");
-      const msg = independent
-        ? `<span>Enfoque independiente: <strong>${escHtml(preset.name)}</strong> — Perfil, secciones, habilidades y diseño son propios de este enfoque y no alteran tu CV base.</span>`
-        : `<span>Enfoque activo: <strong>${escHtml(preset.name)}</strong> — El Titular y Resumen que edites aquí son propios de este enfoque.</span>`;
-      pb.innerHTML = `${msg}
-        <div class="btn-row">
-          <button type="button" id="btn-rename-preset-banner" class="link-btn">✎ Renombrar</button>
-          <button type="button" id="btn-restructure-preset-banner" class="link-btn">✨ Reestructurar con IA</button>
-          ${independent ? "" : '<button type="button" id="btn-reset-preset-text" class="link-btn">Usar texto base</button>'}
-        </div>`;
-      $("#btn-rename-preset-banner").onclick = () => {
-        const topBtn = $("#btn-rename-preset");
-        if (topBtn) topBtn.click();
-      };
+    pb.classList.remove("hidden");
+    let msg = "";
+    if (isBase) {
+      msg = `<span><strong>${escHtml((preset && preset.name) || "Enfoque Base")}</strong> — Funciona como tu CV completo y define los <strong>datos de contacto</strong> más las secciones marcadas con <strong>🔗 Repetir en todos los enfoques</strong>.</span>`;
+    } else if (independent) {
+      msg = `<span>Enfoque independiente: <strong>${escHtml(preset.name)}</strong> — Titular, resumen, secciones propias, habilidades y diseño no alteran tu CV base (el contacto y secciones 🔗 se heredan del Base).</span>`;
+    } else {
+      msg = `<span>Enfoque activo: <strong>${escHtml(preset.name)}</strong> — El Titular y Resumen que edites aquí son propios de este enfoque.</span>`;
+    }
+    pb.innerHTML = `${msg}
+      <div class="btn-row">
+        <button type="button" id="btn-rename-preset-banner" class="link-btn">✎ Renombrar</button>
+        ${isCustomPreset ? '<button type="button" id="btn-restructure-preset-banner" class="link-btn">✨ Reestructurar con IA</button>' : ""}
+        ${!isBase && !independent ? '<button type="button" id="btn-reset-preset-text" class="link-btn">Usar texto base</button>' : ""}
+      </div>`;
+    $("#btn-rename-preset-banner").onclick = () => {
+      const topBtn = $("#btn-rename-preset");
+      if (topBtn) topBtn.click();
+    };
+    if ($("#btn-restructure-preset-banner")) {
       $("#btn-restructure-preset-banner").onclick = () => {
         if (typeof window.__openEnfoqueRestructureWizard === "function") {
           window.__openEnfoqueRestructureWizard();
         }
       };
-      if ($("#btn-reset-preset-text")) {
-        $("#btn-reset-preset-text").onclick = () => {
-          commitChange(() => {
-            preset.overrides.headline = null;
-            preset.overrides.summary = null;
-          }, { reRenderEditors: true });
-        };
-      }
-    } else {
-      pb.classList.add("hidden");
+    }
+    if ($("#btn-reset-preset-text")) {
+      $("#btn-reset-preset-text").onclick = () => {
+        commitChange(() => {
+          preset.overrides.headline = null;
+          preset.overrides.summary = null;
+        }, { reRenderEditors: true });
+      };
     }
 
     $("#headline-scope-badge").textContent = independent
@@ -1079,13 +1164,96 @@
     return y * 100 + m;
   }
 
+  let _pendingSharedConflict = null;
+
+  function findSharedSectionConflicts(baseSec) {
+    if (!baseSec || !state.master) return [];
+    const baseType = String(baseSec.type || "").toLowerCase();
+    const baseTitle = String(baseSec.title || "").trim().toLowerCase();
+    const conflicts = [];
+    (state.master.presets || []).forEach((p) => {
+      if (!p || p.id === "preset-integral" || !isIndependentPreset(p)) return;
+      const ov = p.overrides || {};
+      const excluded = new Set(ov.excludedSharedSections || []);
+      if (excluded.has(baseSec.id)) return;
+      const matches = (ov.sections || []).filter((ls) => {
+        if (!ls || ls.id === baseSec.id) return false;
+        const lType = String(ls.type || "").toLowerCase();
+        if (baseType && baseType !== "custom") return lType === baseType;
+        return String(ls.title || "").trim().toLowerCase() === baseTitle;
+      });
+      if (matches.length) {
+        conflicts.push({ preset: p, localSectionIds: matches.map((m) => m.id), localTitles: matches.map((m) => m.title || m.type) });
+      }
+    });
+    return conflicts;
+  }
+
+  function applySharedSectionChoice(baseSecId, conflicts, choice) {
+    const baseSec = (state.master.sections || []).find((s) => s && s.id === baseSecId);
+    if (!baseSec) return;
+    commitChange(() => {
+      baseSec.sharedAcrossPresets = true;
+      (state.master.presets || []).forEach((p) => {
+        if (!p || !p.overrides) return;
+        const excl = Array.isArray(p.overrides.excludedSharedSections) ? p.overrides.excludedSharedSections : [];
+        p.overrides.excludedSharedSections = excl.filter((id) => id !== baseSecId);
+      });
+      if (choice === "replace") {
+        conflicts.forEach(({ preset, localSectionIds }) => {
+          if (preset.overrides && Array.isArray(preset.overrides.sections)) {
+            const rm = new Set(localSectionIds);
+            preset.overrides.sections = preset.overrides.sections.filter((s) => !rm.has(s.id));
+          }
+        });
+      } else if (choice === "keep_local") {
+        conflicts.forEach(({ preset }) => {
+          if (!preset.overrides) preset.overrides = {};
+          const excl = new Set(preset.overrides.excludedSharedSections || []);
+          excl.add(baseSecId);
+          preset.overrides.excludedSharedSections = Array.from(excl);
+        });
+      }
+    }, { reRenderEditors: true });
+    showToast(`Sección <strong>${escHtml(baseSec.title || "Sección")}</strong> marcada como compartida.`);
+  }
+
+  function handleEnableSharedSection(secId) {
+    const baseSec = (state.master.sections || []).find((s) => s && s.id === secId);
+    if (!baseSec) return;
+    const conflicts = findSharedSectionConflicts(baseSec);
+    if (!conflicts.length) {
+      applySharedSectionChoice(secId, [], "keep_both");
+      return;
+    }
+    _pendingSharedConflict = { secId, conflicts };
+    const summary = $("#shared-conflict-summary");
+    const listEl = $("#shared-conflict-list");
+    if (summary) {
+      summary.innerHTML = `La sección <strong>${escHtml(baseSec.title || secId)}</strong> ya tiene una versión equivalente en ${conflicts.length} enfoque(s) existente(s):`;
+    }
+    if (listEl) {
+      listEl.innerHTML = conflicts
+        .map((c) => `<div>• <strong>${escHtml(c.preset.name)}</strong> (${escHtml(c.localTitles.join(", "))})</div>`)
+        .join("");
+    }
+    const defRadio = document.querySelector('input[name="shared-conflict-choice"][value="replace"]');
+    if (defRadio) defRadio.checked = true;
+    const modal = $("#modal-shared-section-conflict");
+    if (modal) modal.classList.remove("hidden");
+  }
+
   function renderSectionsTab() {
     const container = $("#sections-container");
-    const sections = getEditableSections();
+    const activePreset = getActivePreset();
+    const onBase = isBasePreset(activePreset);
+    const onIndependent = isIndependentPreset(activePreset);
+    const sections = getEditableSectionsView();
     container.innerHTML = "";
 
     sections.forEach((sec, sIdx) => {
       const secId = sec.id;
+      const isSharedChild = onIndependent && isSharedBaseSectionId(secId);
       const card = document.createElement("div");
       const isCollapsed = state.collapsedSections.has(secId);
       card.className = `section-card ${isCollapsed ? "collapsed" : ""}`;
@@ -1094,17 +1262,36 @@
 
       const secTitle = getSecText(sec, "title");
       const secAtsTitle = getSecText(sec, "atsTitle") || secTitle;
+      const sharedHeadBadge = isSharedChild
+        ? `<span class="sec-shared-badge" title="Sección sincronizada con el Enfoque Base">🔗 Enfoque Base</span>`
+        : onBase && sec.sharedAcrossPresets
+          ? `<span class="sec-shared-badge" title="Se repite automáticamente en todos los enfoques">🔗 Compartida</span>`
+          : "";
+      const sharedBannerHtml = onBase
+        ? `<div class="sec-shared-bar">
+            <label class="switch-inline">
+              <input type="checkbox" class="sec-shared-chk" ${sec.sharedAcrossPresets ? "checked" : ""}>
+              <span>🔗 Repetir esta sección en todos los enfoques</span>
+            </label>
+          </div>`
+        : isSharedChild
+          ? `<div class="sec-shared-bar">
+              <span>🔗 Sección compartida desde el <strong>Enfoque Base</strong>: cualquier cambio aquí se actualiza en todos los enfoques.</span>
+            </div>`
+          : "";
 
       card.innerHTML = `
         <div class="section-head">
           <span class="drag-handle sec-drag-handle" title="Arrastra desde aquí para reordenar sección">⋮⋮</span>
           <input type="checkbox" class="sec-enable" ${sec.enabled !== false ? "checked" : ""} title="Activar/desactivar sección">
           <span class="section-head-title">${escHtml(secTitle)} (${(sec.items || []).length})</span>
+          ${sharedHeadBadge}
           <button type="button" class="icon-btn sec-sort-date" title="Ordenar ítems por fecha más reciente">⇅</button>
           <button type="button" class="icon-btn sec-collapse" title="Colapsar/Expandir">${isCollapsed ? "▸" : "▾"}</button>
-          <button type="button" class="icon-btn danger sec-del" title="Eliminar sección">✕</button>
+          <button type="button" class="icon-btn danger sec-del" title="${isSharedChild ? "Quitar de este enfoque" : "Eliminar sección"}">✕</button>
         </div>
         <div class="section-body">
+          ${sharedBannerHtml}
           <div class="form-grid">
             <div class="field">
               <label>Título Visual</label>
@@ -1180,9 +1367,33 @@
           }
         }, { reRenderEditors: true });
       };
+      if (card.querySelector(".sec-shared-chk")) {
+        card.querySelector(".sec-shared-chk").onchange = (e) => {
+          const checked = e.target.checked;
+          if (checked) {
+            e.target.checked = false; // se confirma al resolver (o aplicar directo si no hay conflicto)
+            handleEnableSharedSection(secId);
+          } else {
+            commitChange(() => {
+              const liveSec = (state.master.sections || []).find((s) => s && s.id === secId);
+              if (liveSec) liveSec.sharedAcrossPresets = false;
+            }, { reRenderEditors: true });
+          }
+        };
+      }
       card.querySelector(".sec-del").onclick = () => {
         const liveSec = findSecById(secId);
         const title = liveSec ? getSecText(liveSec, "title") : secTitle;
+        if (isSharedChild) {
+          if (!confirm(`¿Quitar la sección compartida "${title}" solo de este enfoque? Seguirá disponible en el Enfoque Base y los demás enfoques.`)) return;
+          commitChange(() => {
+            const ov = ensureIndependentPresetStorage(activePreset);
+            const excl = new Set(ov.excludedSharedSections || []);
+            excl.add(secId);
+            ov.excludedSharedSections = Array.from(excl);
+          }, { reRenderEditors: true, backupLabel: "unlink_shared_section" });
+          return;
+        }
         if (!confirm(`¿Eliminar la sección "${title}"?`)) return;
         commitChange(() => {
           const arr = getEditableSections();
@@ -4127,6 +4338,9 @@
       if ($("#card-enfoque-src-base")) $("#card-enfoque-src-base").classList.toggle("selected", !isUpload);
       if ($("#card-enfoque-src-upload")) $("#card-enfoque-src-upload").classList.toggle("selected", isUpload);
       if ($("#enfoque-upload-box")) $("#enfoque-upload-box").classList.toggle("hidden", !isUpload);
+      if ($("#enfoque-upload-shared-wrap")) {
+        $("#enfoque-upload-shared-wrap").classList.toggle("hidden", !isUpload || !getBaseSharedSections().length);
+      }
       if ($("#enfoque-base-options")) $("#enfoque-base-options").classList.toggle("hidden", isUpload || _enfoqueWizard.mode === "restructure");
 
       const createBtn = $("#btn-create-enfoque");
@@ -4374,7 +4588,7 @@
       return { sections: normSecs, skills: normSkills };
     };
 
-    const buildPresetOverridesFromCv = (srcCv, { independent, uniquePrefix = "" }) => {
+    const buildPresetOverridesFromCv = (srcCv, { independent, uniquePrefix = "", useBaseShared = false }) => {
       if (!independent) {
         const active = getActivePreset();
         return clone(active ? active.overrides : { headline: null, summary: null, layout: {} });
@@ -4382,6 +4596,20 @@
       const p = srcCv.personal || {};
       let secs = clone(srcCv.sections || []);
       let sks = clone(srcCv.skills || []);
+      if (useBaseShared) {
+        const baseShared = getBaseSharedSections();
+        secs = secs.filter((s) => {
+          if (!s) return false;
+          if (baseShared.some((b) => b.id === s.id)) return false;
+          const sType = String(s.type || "").toLowerCase();
+          const sTitle = String(s.title || "").trim().toLowerCase();
+          return !baseShared.some((b) => {
+            const bType = String(b.type || "").toLowerCase();
+            if (bType && bType !== "custom") return bType === sType;
+            return String(b.title || "").trim().toLowerCase() === sTitle;
+          });
+        });
+      }
       if (uniquePrefix) {
         const ns = namespaceUploadedEntities(secs, sks, uniquePrefix);
         secs = ns.sections;
@@ -4391,10 +4619,11 @@
         independent: true,
         headline: p.headline || null,
         summary: p.summary || null,
-        personal: clone(p),
+        personal: { headline: p.headline || "", summary: p.summary || "" },
         sections: secs,
         skills: sks,
         layout: clone(srcCv.layout || {}),
+        excludedSharedSections: [],
         sectionOrder: null,
         disabledSections: [],
         disabledItems: [],
@@ -4403,12 +4632,23 @@
       };
     };
 
+    const fillEmptyMasterContacts = (srcPersonal) => {
+      if (!srcPersonal || !state.master) return;
+      if (!state.master.personal) state.master.personal = {};
+      SHARED_CONTACT_FIELDS.forEach((k) => {
+        if (!state.master.personal[k] && srcPersonal[k]) {
+          state.master.personal[k] = srcPersonal[k];
+        }
+      });
+    };
+
     if ($("#btn-create-enfoque")) {
       const submitNewEnfoque = () => {
         const name = validateEnfoqueStep1();
         if (!name) return;
         const fromUpload = _enfoqueWizard.source === "upload";
         const makeIndependent = fromUpload || Boolean($("#chk-new-enfoque-independent") && $("#chk-new-enfoque-independent").checked);
+        const useBaseShared = Boolean($("#chk-enfoque-use-base-shared") ? $("#chk-enfoque-use-base-shared").checked : true);
         const srcCv = getWizardSourceCv();
         const presetId = `preset-${Date.now().toString(36)}`;
         const newPreset = {
@@ -4418,9 +4658,11 @@
           overrides: buildPresetOverridesFromCv(srcCv, {
             independent: makeIndependent,
             uniquePrefix: makeIndependent ? presetId : "",
+            useBaseShared: makeIndependent && useBaseShared,
           }),
         };
         commitChange(() => {
+          if (fromUpload) fillEmptyMasterContacts(srcCv.personal);
           state.master.presets.push(newPreset);
           state.master.activePresetId = newPreset.id;
         }, { reRenderEditors: true });
@@ -4586,11 +4828,17 @@
         const r = _enfoqueWizard.restructured;
         if (!r) return;
         const name = ($("#inp-new-enfoque-name") && $("#inp-new-enfoque-name").value.trim()) || "Enfoque IA";
+        const fromUpload = _enfoqueWizard.source === "upload";
+        const useBaseShared = Boolean($("#chk-enfoque-use-base-shared") ? $("#chk-enfoque-use-base-shared").checked : true);
 
         if (_enfoqueWizard.mode === "restructure") {
           const active = getActivePreset();
           if (!active) return;
-          const overrides = buildPresetOverridesFromCv(r, { independent: true, uniquePrefix: active.id });
+          const overrides = buildPresetOverridesFromCv(r, {
+            independent: true,
+            uniquePrefix: active.id,
+            useBaseShared: false,
+          });
           commitChange(() => {
             active.name = name;
             active.overrides = overrides;
@@ -4598,7 +4846,11 @@
           showToast(`Enfoque <strong>${escHtml(name)}</strong> reestructurado con SenseNova IA.`);
         } else {
           const presetId = `preset-${Date.now().toString(36)}`;
-          const overrides = buildPresetOverridesFromCv(r, { independent: true, uniquePrefix: presetId });
+          const overrides = buildPresetOverridesFromCv(r, {
+            independent: true,
+            uniquePrefix: presetId,
+            useBaseShared,
+          });
           const newPreset = {
             id: presetId,
             name,
@@ -4606,6 +4858,7 @@
             overrides,
           };
           commitChange(() => {
+            if (fromUpload) fillEmptyMasterContacts(r.personal);
             state.master.presets.push(newPreset);
             state.master.activePresetId = newPreset.id;
           }, { reRenderEditors: true, backupLabel: "ai_new_enfoque" });
@@ -4613,6 +4866,19 @@
         }
         const modal = $("#modal-new-enfoque");
         if (modal) modal.classList.add("hidden");
+      };
+    }
+
+    if ($("#btn-shared-conflict-confirm")) {
+      $("#btn-shared-conflict-confirm").onclick = () => {
+        if (!_pendingSharedConflict) return;
+        const checked = document.querySelector('input[name="shared-conflict-choice"]:checked');
+        const choice = (checked && checked.value) || "replace";
+        const { secId, conflicts } = _pendingSharedConflict;
+        _pendingSharedConflict = null;
+        const modal = $("#modal-shared-section-conflict");
+        if (modal) modal.classList.add("hidden");
+        applySharedSectionChoice(secId, conflicts, choice);
       };
     }
     const openRenameEnfoqueModal = () => {

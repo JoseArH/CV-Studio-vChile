@@ -1647,16 +1647,43 @@ def test_independent_preset_resolve_and_validation():
     assert resolved_base["personal"]["headline"] != "Titular Minería Independiente"
     assert all(s["id"] != "sec-custom-ind" for s in resolved_base["sections"])
 
-    # Independent preset with empty website/linkedin and colliding section ID must NOT leak base personal or EN translations
+    # 1 & 2. Contact fields are shared from master.personal; headline/summary stay independent; EN base translations do not overwrite independent sections
     base_master["personal"]["website"] = "https://base-cv.example.com"
+    base_master["personal"]["location"] = "Concepción, Chile"
+    base_master["presets"][-1]["overrides"]["personal"]["website"] = "https://stale-preset.example.com"
+    base_master["presets"][-1]["overrides"]["personal"]["location"] = "Otra ciudad"
     base_master.setdefault("translations", {}).setdefault("en", {}).setdefault("sections", {})["sec-custom-ind"] = {
         "title": "Old Base English Title",
         "items": {},
     }
-    base_master["presets"][-1]["overrides"]["personal"]["website"] = ""
     resolved_ind_en = storage.resolve_cv(base_master, preset_id="preset-ind", lang="en")
-    assert resolved_ind_en["personal"]["website"] == ""
+    assert resolved_ind_en["personal"]["website"] == "https://base-cv.example.com"
+    assert resolved_ind_en["personal"]["location"] == "Concepción, Chile"
+    assert resolved_ind_en["personal"]["headline"] == "Titular Minería Independiente"
+    assert resolved_ind_en["personal"]["summary"] == "Resumen propio del enfoque independiente."
     assert resolved_ind_en["sections"][0]["title"] == "Experiencia Minería"
+
+    # 3. Marking a Base section with sharedAcrossPresets=True syncs it to independent enfoques; excludedSharedSections opts out
+    base_sec = base_master["sections"][0]
+    base_sec["sharedAcrossPresets"] = True
+    base_sec["title"] = "Formación Compartida Base"
+    resolved_with_shared = storage.resolve_cv(base_master, preset_id="preset-ind", lang="es")
+    assert any(s["id"] == base_sec["id"] and s["title"] == "Formación Compartida Base" for s in resolved_with_shared["sections"])
+
+    base_sec["title"] = "Formación Compartida Base Editada"
+    resolved_updated = storage.resolve_cv(base_master, preset_id="preset-ind", lang="es")
+    assert any(s["id"] == base_sec["id"] and s["title"] == "Formación Compartida Base Editada" for s in resolved_updated["sections"])
+
+    base_master["presets"][-1]["overrides"]["excludedSharedSections"] = [base_sec["id"]]
+    resolved_excluded = storage.resolve_cv(base_master, preset_id="preset-ind", lang="es")
+    assert all(s["id"] != base_sec["id"] for s in resolved_excluded["sections"])
+
+    # 4. apply_defaults normalizes legacy "Perfil Importado (Base)" to "Enfoque Base"
+    legacy_master = copy.deepcopy(base_master)
+    legacy_master["presets"][0]["id"] = "preset-integral"
+    legacy_master["presets"][0]["name"] = "Perfil Importado (Base)"
+    normalized = storage.apply_defaults(legacy_master)
+    assert normalized["presets"][0]["name"] == "Enfoque Base"
 
     # Invalid independent overrides are caught by validator
     bad = copy.deepcopy(base_master)

@@ -1623,8 +1623,8 @@ def _normalize_imported_cv(parsed: dict[str, Any]) -> dict[str, Any]:
         "presets": [
             {
                 "id": "preset-integral",
-                "name": "Perfil Importado (Base)",
-                "description": "Currículum construido automáticamente desde PDF / Word con SenseNova.",
+                "name": "Enfoque Base",
+                "description": "Enfoque principal: sirve como CV base y define los datos de contacto y secciones compartidas con el resto de enfoques.",
                 "overrides": {
                     "headline": None,
                     "summary": None,

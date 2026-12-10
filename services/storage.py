@@ -236,6 +236,12 @@ def apply_defaults(data: dict[str, Any]) -> dict[str, Any]:
         data["skills"] = []
     if not isinstance(data.get("presets"), list) or not data["presets"]:
         data["presets"] = _default_presets()
+    else:
+        for p in data["presets"]:
+            if isinstance(p, dict) and p.get("id") == "preset-integral":
+                cur_name = str(p.get("name") or "").strip()
+                if cur_name in ("", "Perfil Importado (Base)", "Perfil Integral (Base)"):
+                    p["name"] = "Enfoque Base"
     data.setdefault("activeLanguage", "es")
     data.setdefault("activePresetId", data["presets"][0].get("id", "preset-integral"))
     if not isinstance(data.get("translations"), dict):
@@ -549,8 +555,8 @@ def _default_presets() -> list[dict[str, Any]]:
     return [
         {
             "id": "preset-integral",
-            "name": "Perfil Integral (Base)",
-            "description": "Equilibrio completo entre Manufactura DFM, Diseño Industrial y Automatización CAD.",
+            "name": "Enfoque Base",
+            "description": "Enfoque principal: sirve como CV base y define los datos de contacto y secciones compartidas con el resto de enfoques.",
             "overrides": {
                 "headline": None,
                 "summary": None,
@@ -1194,6 +1200,9 @@ def save_master_data(data: dict[str, Any], create_backup: bool = True, backup_la
     return data
 
 
+_SHARED_CONTACT_FIELDS = ("fullName", "phone", "email", "location", "linkedin", "website")
+
+
 def resolve_cv(
     master_data: dict[str, Any],
     preset_id: str | None = None,
@@ -1225,6 +1234,10 @@ def resolve_cv(
     personal = copy.deepcopy(data.get("personal") or {})
     if isinstance(overrides.get("personal"), dict):
         for k, v in overrides["personal"].items():
+            if k in _SHARED_CONTACT_FIELDS:
+                if not personal.get(k) and v:
+                    personal[k] = v
+                continue
             if is_independent:
                 if v is not None:
                     personal[k] = v
@@ -1257,10 +1270,27 @@ def resolve_cv(
     layout["atsTemplate"] = layout.get("atsTemplate") if layout.get("atsTemplate") in ATS_TEMPLATE_IDS else "ats_classic"
     layout["paperSize"] = "a4" if layout.get("paperSize") == "a4" else "letter"
 
-    # Apply language translations to sections & items (using preset independent sections if present)
+    # Apply language translations to sections & items (using preset independent sections + shared Base sections)
     sec_trans = (translations.get("sections") or {}) if translations else {}
-    raw_sections = overrides.get("sections") if isinstance(overrides.get("sections"), list) else data.get("sections")
-    sections_raw = copy.deepcopy(raw_sections) if isinstance(raw_sections, list) else []
+    if isinstance(overrides.get("sections"), list):
+        sections_raw = copy.deepcopy(overrides["sections"])
+        excluded_shared = set(overrides.get("excludedSharedSections") or [])
+        base_shared = [
+            s for s in (data.get("sections") or [])
+            if isinstance(s, dict)
+            and s.get("sharedAcrossPresets") is True
+            and s.get("id") not in excluded_shared
+        ]
+        for bsec in base_shared:
+            bid = bsec.get("id")
+            idx_existing = next((i for i, s in enumerate(sections_raw) if s.get("id") == bid), None)
+            if idx_existing is not None:
+                sections_raw[idx_existing] = copy.deepcopy(bsec)
+            else:
+                sections_raw.append(copy.deepcopy(bsec))
+    else:
+        raw_sections = data.get("sections")
+        sections_raw = copy.deepcopy(raw_sections) if isinstance(raw_sections, list) else []
     for sec in sections_raw:
         st = sec_trans.get(sec.get("id", ""), {})
         if st:

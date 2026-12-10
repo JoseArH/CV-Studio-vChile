@@ -192,7 +192,10 @@
             <button type="button" id="btn-import-doc-banner" class="import-quickstart-btn">📄 Importar PDF / Word</button>
           </div>
           <div class="card">
-            <h3 class="card-title">Identidad y Contacto</h3>
+            <div class="card-header-row" style="margin-bottom:10px;">
+              <h3 class="card-title" style="margin:0;">Identidad y Contacto</h3>
+              <span class="mini-badge" title="Nombre, teléfono, correo, ubicación, LinkedIn y web se comparten entre todos los enfoques">🔗 Contacto compartido</span>
+            </div>
             <div class="form-grid">
               <div class="field span-2">
                 <label for="inp-fullName">Nombre Completo</label>
@@ -1007,6 +1010,12 @@
               <span id="new-enfoque-file-status" class="muted-small">Ningún archivo cargado todavía.</span>
             </div>
             <div id="new-enfoque-file-preview" class="import-doc-preview hidden"></div>
+            <div id="enfoque-upload-shared-wrap" class="hidden">
+              <label class="switch-inline">
+                <input type="checkbox" id="chk-enfoque-use-base-shared" checked>
+                <span>Usar las secciones compartidas del Enfoque Base (recomendado para evitar duplicados)</span>
+              </label>
+            </div>
           </div>
 
           <div class="field" style="margin-top:12px;">
@@ -1073,6 +1082,50 @@
         <div class="btn-row">
           <button type="button" class="ghost-btn" data-close="modal-rename-enfoque">Cancelar</button>
           <button type="button" id="btn-save-enfoque-name" class="cta-btn small">Guardar nombre</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CONFLICTO DE SECCIÓN COMPARTIDA -->
+  <div id="modal-shared-section-conflict" class="modal-backdrop hidden">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Sección ya existente en otros enfoques">
+      <div class="modal-header">
+        <h3>🔗 Sección ya existente en otros Enfoques</h3>
+        <button type="button" class="modal-close" aria-label="Cerrar" data-close="modal-shared-section-conflict">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint-text" id="shared-conflict-summary" style="margin-top:0;"></p>
+        <div id="shared-conflict-list" class="shared-conflict-list"></div>
+        <div class="shared-conflict-options">
+          <label class="shared-conflict-option">
+            <input type="radio" name="shared-conflict-choice" value="replace" checked>
+            <span>
+              <strong>(Recomendado) Usar la sección del Enfoque Base y reemplazar la equivalente</strong>
+              <span class="muted-small">Recomendamos usar el Enfoque Base ya que es el que comparten actualmente todas las plantillas de enfoque, evitando duplicados y manteniendo todo sincronizado.</span>
+            </span>
+          </label>
+          <label class="shared-conflict-option">
+            <input type="radio" name="shared-conflict-choice" value="keep_local">
+            <span>
+              <strong>Mantener la versión propia en esos enfoques</strong>
+              <span class="muted-small">La sección compartida del Enfoque Base se aplicará solo en el resto de enfoques y en los nuevos que crees.</span>
+            </span>
+          </label>
+          <label class="shared-conflict-option">
+            <input type="radio" name="shared-conflict-choice" value="keep_both">
+            <span>
+              <strong>Agregar la del Enfoque Base sin borrar la existente</strong>
+              <span class="muted-small">Quedarán ambas secciones en esos enfoques para que las revises y decidas manualmente.</span>
+            </span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted-small">Puedes cambiar esta preferencia cuando quieras desde las secciones del Enfoque Base.</span>
+        <div class="btn-row">
+          <button type="button" class="ghost-btn" data-close="modal-shared-section-conflict">Cancelar</button>
+          <button type="button" id="btn-shared-conflict-confirm" class="cta-btn small">✓ Aplicar elección</button>
         </div>
       </div>
     </div>

@@ -1,7 +1,7 @@
 {
-  "version": "2.5.1",
+  "version": "2.6.0",
   "recommended": true,
-  "notes": "Flujo mejorado al cargar CV en nuevo enfoque (aplicar directo lo descifrado por SenseNova o complementar con preguntas) y aislamiento total respecto al CV base.",
+  "notes": "Enfoque Base con contacto unificado, secciones repetibles sincronizadas en vivo entre enfoques y resolución guiada de conflictos.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }
