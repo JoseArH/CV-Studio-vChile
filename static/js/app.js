@@ -389,13 +389,18 @@
     const presets = m.presets || [];
     const preset = presets.find((p) => p.id === m.activePresetId) || presets[0] || null;
     const presetId = preset ? preset.id : "preset-integral";
-    const tr = lang !== "es" && m.translations && m.translations[lang] ? m.translations[lang] : null;
+    const tr = !isIndependentPreset(preset) && lang !== "es" && m.translations && m.translations[lang] ? m.translations[lang] : null;
     const ov = (preset && preset.overrides) || {};
+    const independent = isIndependentPreset(preset);
 
     const personal = m.personal || {};
     if (ov.personal && typeof ov.personal === "object") {
       for (const [k, v] of Object.entries(ov.personal)) {
-        if (v !== null && v !== "") personal[k] = v;
+        if (independent) {
+          if (v !== null && v !== undefined) personal[k] = v;
+        } else if (v !== null && v !== "") {
+          personal[k] = v;
+        }
       }
     }
     if (tr && tr.personal) {
@@ -863,6 +868,16 @@
     const ov = (preset && preset.overrides) || {};
     const independent = isIndependentPreset(preset);
 
+    if (independent) {
+      if (ov.personal && ov.personal[field] !== undefined && ov.personal[field] !== null) {
+        return ov.personal[field];
+      }
+      if ((field === "headline" || field === "summary") && ov[field]) {
+        return ov[field];
+      }
+      return (state.master.personal && state.master.personal[field]) || "";
+    }
+
     if (field === "headline" || field === "summary") {
       if (lang !== "es") {
         const tr = (state.master.translations && state.master.translations[lang]) || {};
@@ -877,9 +892,6 @@
       const tr = (state.master.translations && state.master.translations[lang] && state.master.translations[lang].personal) || {};
       if (tr[field]) return tr[field];
     }
-    if (independent && ov.personal && ov.personal[field] !== undefined && ov.personal[field] !== null) {
-      return ov.personal[field];
-    }
     return (state.master.personal && state.master.personal[field]) || "";
   }
 
@@ -889,7 +901,7 @@
     const isCustomPreset = preset && preset.id !== "preset-integral";
     const independent = isIndependentPreset(preset);
 
-    if (independent && lang === "es") {
+    if (independent) {
       const ov = ensureIndependentPresetStorage(preset);
       ov.personal[field] = val;
       if (field === "headline" || field === "summary") {
@@ -1019,7 +1031,7 @@
 
   function getSecText(sec, field) {
     const lang = getActiveLang();
-    if (lang === "en") {
+    if (!isIndependentPreset() && lang === "en") {
       const st = state.master.translations?.en?.sections?.[sec.id];
       if (st && st[field]) return st[field];
     }
@@ -1027,7 +1039,7 @@
   }
 
   function setSecText(sec, field, val) {
-    if (getActiveLang() === "en") {
+    if (!isIndependentPreset() && getActiveLang() === "en") {
       const en = ensureEnNode();
       if (!en.sections[sec.id]) en.sections[sec.id] = { items: {} };
       en.sections[sec.id][field] = val;
@@ -1037,7 +1049,7 @@
   }
 
   function getItemField(secId, item, field) {
-    if (getActiveLang() === "en") {
+    if (!isIndependentPreset() && getActiveLang() === "en") {
       const it = state.master.translations?.en?.sections?.[secId]?.items?.[item.id];
       if (it && it[field] !== undefined && it[field] !== null) return it[field];
     }
@@ -1045,7 +1057,7 @@
   }
 
   function setItemField(secId, item, field, val) {
-    if (getActiveLang() === "en" && ["title", "subtitle", "dates", "location", "bullets"].includes(field)) {
+    if (!isIndependentPreset() && getActiveLang() === "en" && ["title", "subtitle", "dates", "location", "bullets"].includes(field)) {
       const en = ensureEnNode();
       if (!en.sections[secId]) en.sections[secId] = { items: {} };
       if (!en.sections[secId].items) en.sections[secId].items = {};
@@ -1413,7 +1425,7 @@
   }
 
   function getSkillField(sk, field) {
-    if (getActiveLang() === "en") {
+    if (!isIndependentPreset() && getActiveLang() === "en") {
       const st = state.master.translations?.en?.skills?.[sk.id];
       if (st && st[field]) return st[field];
     }
@@ -1421,7 +1433,7 @@
   }
 
   function setSkillField(sk, field, val) {
-    if (getActiveLang() === "en" && ["name", "atsName", "category", "levelLabel"].includes(field)) {
+    if (!isIndependentPreset() && getActiveLang() === "en" && ["name", "atsName", "category", "levelLabel"].includes(field)) {
       const en = ensureEnNode();
       if (!en.skills[sk.id]) en.skills[sk.id] = {};
       en.skills[sk.id][field] = val;
@@ -4086,6 +4098,7 @@
       mode: "create", // "create" | "restructure"
       step: 1,
       source: "base", // "base" | "upload"
+      uploading: false,
       uploadedMaster: null,
       questions: [],
       restructured: null,
@@ -4109,10 +4122,60 @@
     const syncEnfoqueSourceUi = () => {
       const src = _enfoqueWizard.source;
       const isUpload = src === "upload";
+      const hasFile = Boolean(_enfoqueWizard.uploadedMaster);
+      const isBusy = Boolean(_enfoqueWizard.uploading);
       if ($("#card-enfoque-src-base")) $("#card-enfoque-src-base").classList.toggle("selected", !isUpload);
       if ($("#card-enfoque-src-upload")) $("#card-enfoque-src-upload").classList.toggle("selected", isUpload);
       if ($("#enfoque-upload-box")) $("#enfoque-upload-box").classList.toggle("hidden", !isUpload);
       if ($("#enfoque-base-options")) $("#enfoque-base-options").classList.toggle("hidden", isUpload || _enfoqueWizard.mode === "restructure");
+
+      const createBtn = $("#btn-create-enfoque");
+      const aiBtn = $("#btn-new-enfoque-ai-next");
+      const hintEl = $("#enfoque-step-1-hint");
+      const step2Pill = document.querySelector('[data-enfoque-step-pill="2"]');
+
+      if (_enfoqueWizard.mode === "restructure") {
+        if (aiBtn) {
+          aiBtn.textContent = "✨ Preguntas y reestructurar con IA →";
+          aiBtn.className = "cta-btn small";
+          aiBtn.disabled = false;
+        }
+        if (hintEl) hintEl.textContent = "Responde 3–5 preguntas para que SenseNova reestructure este enfoque.";
+        if (step2Pill) step2Pill.textContent = "2. Preguntas SenseNova IA";
+        return;
+      }
+
+      if (isUpload) {
+        if (createBtn) {
+          createBtn.textContent = isBusy ? "Analizando archivo..." : "✓ Cargar CV descifrado";
+          createBtn.className = "cta-btn small";
+          createBtn.disabled = isBusy || !hasFile;
+        }
+        if (aiBtn) {
+          aiBtn.textContent = "✨ Complementar con preguntas IA →";
+          aiBtn.className = "secondary-btn";
+          aiBtn.disabled = isBusy || !hasFile;
+        }
+        if (hintEl) {
+          hintEl.textContent = hasFile
+            ? "SenseNova ya descifró tu archivo: cárgalo directo o compleméntalo con preguntas."
+            : "Selecciona un archivo PDF, Word (.docx) o .json para descifrarlo.";
+        }
+        if (step2Pill) step2Pill.textContent = "2. Preguntas IA (opcional)";
+      } else {
+        if (createBtn) {
+          createBtn.textContent = "Crear sin IA";
+          createBtn.className = "secondary-btn";
+          createBtn.disabled = false;
+        }
+        if (aiBtn) {
+          aiBtn.textContent = "✨ Preguntas y reestructurar con IA →";
+          aiBtn.className = "cta-btn small";
+          aiBtn.disabled = false;
+        }
+        if (hintEl) hintEl.textContent = "Sin archivo adjunto, SenseNova te hará preguntas breves para reestructurar tu CV actual.";
+        if (step2Pill) step2Pill.textContent = "2. Preguntas SenseNova IA";
+      }
     };
 
     const getWizardSourceCv = () => {
@@ -4138,6 +4201,7 @@
       const mode = opts && opts.mode === "restructure" ? "restructure" : "create";
       _enfoqueWizard.mode = mode;
       _enfoqueWizard.source = "base";
+      _enfoqueWizard.uploading = false;
       _enfoqueWizard.uploadedMaster = null;
       _enfoqueWizard.questions = [];
       _enfoqueWizard.restructured = null;
@@ -4192,6 +4256,22 @@
       });
     });
 
+    const renderParsedFilePreview = (masterObj) => {
+      const p = (masterObj && masterObj.personal) || {};
+      const secs = Array.isArray(masterObj && masterObj.sections) ? masterObj.sections : [];
+      const sks = Array.isArray(masterObj && masterObj.skills) ? masterObj.skills : [];
+      const itemCount = secs.reduce((acc, s) => acc + ((s.items || []).length), 0);
+      const secNames = secs.map((s) => s.title || s.type).filter(Boolean).slice(0, 6);
+      const summaryExcerpt = String(p.summary || "").trim();
+      const shortSum = summaryExcerpt.length > 180 ? `${summaryExcerpt.slice(0, 180)}…` : summaryExcerpt;
+      return `
+        <div><strong>Nombre descifrado:</strong> ${escHtml(p.fullName || "—")}</div>
+        <div><strong>Titular descifrado:</strong> ${escHtml(p.headline || "—")}</div>
+        ${shortSum ? `<div class="muted-small"><strong>Resumen:</strong> ${escHtml(shortSum)}</div>` : ""}
+        <div><strong>Secciones (${secs.length}):</strong> ${escHtml(secNames.join(" · ") || "—")} (${itemCount} registros · ${sks.length} habilidades)</div>
+        <div class="muted-small" style="margin-top:4px;">Pulsa <strong>«✓ Cargar CV descifrado»</strong> para usarlo tal cual, o <strong>«✨ Complementar con preguntas IA →»</strong> si deseas que SenseNova lo ajuste aún más.</div>`;
+    };
+
     if ($("#btn-new-enfoque-pick-file") && $("#inp-new-enfoque-file")) {
       $("#btn-new-enfoque-pick-file").onclick = () => $("#inp-new-enfoque-file").click();
       $("#inp-new-enfoque-file").onchange = async (ev) => {
@@ -4200,6 +4280,8 @@
         const stat = $("#new-enfoque-file-status");
         const prev = $("#new-enfoque-file-preview");
         _enfoqueWizard.uploadedMaster = null;
+        _enfoqueWizard.uploading = true;
+        syncEnfoqueSourceUi();
 
         if (file.name.toLowerCase().endsWith(".json")) {
           try {
@@ -4209,15 +4291,10 @@
               throw new Error("El archivo JSON no tiene estructura válida de CV Studio (personal y sections).");
             }
             _enfoqueWizard.uploadedMaster = parsed;
-            const secCount = (parsed.sections || []).length;
-            const itemCount = (parsed.sections || []).reduce((acc, s) => acc + ((s.items || []).length), 0);
-            const skCount = (parsed.skills || []).length;
             if (stat) stat.textContent = `Plantilla JSON "${file.name}" lista.`;
             if (prev) {
               prev.classList.remove("hidden");
-              prev.innerHTML = `
-                <div><strong>Titular:</strong> ${escHtml((parsed.personal && parsed.personal.headline) || "—")}</div>
-                <div><strong>Contenido:</strong> ${secCount} secciones · ${itemCount} registros · ${skCount} habilidades</div>`;
+              prev.innerHTML = renderParsedFilePreview(parsed);
             }
           } catch (err) {
             if (stat) stat.textContent = "Error al leer JSON.";
@@ -4226,6 +4303,9 @@
               prev.innerHTML = `<span class="muted-small" style="color:var(--ui-red);">${escHtml(err.message)}</span>`;
             }
             showToast(escHtml(err.message), true);
+          } finally {
+            _enfoqueWizard.uploading = false;
+            syncEnfoqueSourceUi();
           }
           return;
         }
@@ -4233,7 +4313,7 @@
         if (stat) stat.textContent = `Analizando "${file.name}" con SenseNova...`;
         if (prev) {
           prev.classList.remove("hidden");
-          prev.innerHTML = `<span class="muted-small">Extrayendo texto y estructurando tu currículum para este enfoque...</span>`;
+          prev.innerHTML = `<span class="muted-small">Extrayendo texto y descifrando tu currículum con SenseNova...</span>`;
         }
         const fd = new FormData();
         fd.append("file", file);
@@ -4243,19 +4323,18 @@
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || "No se pudo interpretar el currículum.");
           _enfoqueWizard.uploadedMaster = data.master;
-          const sum = data.summary || {};
-          if (stat) stat.textContent = `Listo con ${data.model || "SenseNova"} (${data.rawChars || 0} caracteres).`;
+          if (stat) stat.textContent = `Descifrado con ${data.model || "SenseNova"} (${data.rawChars || 0} caracteres).`;
           if (prev) {
-            prev.innerHTML = `
-              <div><strong>Nombre:</strong> ${escHtml(sum.fullName || "—")}</div>
-              <div><strong>Titular:</strong> ${escHtml(sum.headline || "—")}</div>
-              <div><strong>Contenido:</strong> ${sum.sectionsCount || 0} secciones · ${sum.itemsCount || 0} registros · ${sum.skillsCount || 0} habilidades</div>`;
+            prev.innerHTML = renderParsedFilePreview(data.master);
           }
           fetchAiStatus(false);
         } catch (err) {
           if (stat) stat.textContent = "Error al analizar documento.";
           if (prev) prev.innerHTML = `<span class="muted-small" style="color:var(--ui-red);">${escHtml(err.message)}</span>`;
           showToast(escHtml(err.message), true);
+        } finally {
+          _enfoqueWizard.uploading = false;
+          syncEnfoqueSourceUi();
         }
       };
     }
@@ -4268,6 +4347,10 @@
         showToast("Escribe un nombre para el enfoque.", true);
         return null;
       }
+      if (_enfoqueWizard.uploading) {
+        showToast("Espera un momento a que SenseNova termine de descifrar el archivo.", true);
+        return null;
+      }
       if (_enfoqueWizard.source === "upload" && !_enfoqueWizard.uploadedMaster) {
         showToast("Selecciona primero un archivo PDF, Word (.docx) o .json válido.", true);
         return null;
@@ -4275,19 +4358,42 @@
       return name;
     };
 
-    const buildPresetOverridesFromCv = (srcCv, { independent }) => {
+    const namespaceUploadedEntities = (sections, skills, prefix) => {
+      const normSecs = clone(sections || []).map((sec, sIdx) => {
+        const sid = `${prefix}-sec-${sIdx + 1}`;
+        const items = (sec.items || []).map((it, iIdx) => ({
+          ...it,
+          id: `${sid}-it-${iIdx + 1}`,
+        }));
+        return { ...sec, id: sid, items };
+      });
+      const normSkills = clone(skills || []).map((sk, kIdx) => ({
+        ...sk,
+        id: `${prefix}-sk-${kIdx + 1}`,
+      }));
+      return { sections: normSecs, skills: normSkills };
+    };
+
+    const buildPresetOverridesFromCv = (srcCv, { independent, uniquePrefix = "" }) => {
       if (!independent) {
         const active = getActivePreset();
         return clone(active ? active.overrides : { headline: null, summary: null, layout: {} });
       }
       const p = srcCv.personal || {};
+      let secs = clone(srcCv.sections || []);
+      let sks = clone(srcCv.skills || []);
+      if (uniquePrefix) {
+        const ns = namespaceUploadedEntities(secs, sks, uniquePrefix);
+        secs = ns.sections;
+        sks = ns.skills;
+      }
       return {
         independent: true,
         headline: p.headline || null,
         summary: p.summary || null,
         personal: clone(p),
-        sections: clone(srcCv.sections || []),
-        skills: clone(srcCv.skills || []),
+        sections: secs,
+        skills: sks,
         layout: clone(srcCv.layout || {}),
         sectionOrder: null,
         disabledSections: [],
@@ -4304,11 +4410,15 @@
         const fromUpload = _enfoqueWizard.source === "upload";
         const makeIndependent = fromUpload || Boolean($("#chk-new-enfoque-independent") && $("#chk-new-enfoque-independent").checked);
         const srcCv = getWizardSourceCv();
+        const presetId = `preset-${Date.now().toString(36)}`;
         const newPreset = {
-          id: `preset-${Date.now().toString(36)}`,
+          id: presetId,
           name,
           description: fromUpload ? "Enfoque cargado desde documento" : "Enfoque personalizado",
-          overrides: buildPresetOverridesFromCv(srcCv, { independent: makeIndependent }),
+          overrides: buildPresetOverridesFromCv(srcCv, {
+            independent: makeIndependent,
+            uniquePrefix: makeIndependent ? presetId : "",
+          }),
         };
         commitChange(() => {
           state.master.presets.push(newPreset);
@@ -4316,7 +4426,11 @@
         }, { reRenderEditors: true });
         const modal = $("#modal-new-enfoque");
         if (modal) modal.classList.add("hidden");
-        showToast(`Enfoque <strong>${escHtml(name)}</strong> creado${makeIndependent ? " (independiente)" : ""}.`);
+        showToast(
+          fromUpload
+            ? `Enfoque <strong>${escHtml(name)}</strong> creado con el CV descifrado.`
+            : `Enfoque <strong>${escHtml(name)}</strong> creado${makeIndependent ? " (independiente)" : ""}.`
+        );
       };
       $("#btn-create-enfoque").onclick = submitNewEnfoque;
     }
@@ -4472,19 +4586,21 @@
         const r = _enfoqueWizard.restructured;
         if (!r) return;
         const name = ($("#inp-new-enfoque-name") && $("#inp-new-enfoque-name").value.trim()) || "Enfoque IA";
-        const overrides = buildPresetOverridesFromCv(r, { independent: true });
 
         if (_enfoqueWizard.mode === "restructure") {
           const active = getActivePreset();
           if (!active) return;
+          const overrides = buildPresetOverridesFromCv(r, { independent: true, uniquePrefix: active.id });
           commitChange(() => {
             active.name = name;
             active.overrides = overrides;
           }, { reRenderEditors: true, backupLabel: "ai_restructure_enfoque" });
           showToast(`Enfoque <strong>${escHtml(name)}</strong> reestructurado con SenseNova IA.`);
         } else {
+          const presetId = `preset-${Date.now().toString(36)}`;
+          const overrides = buildPresetOverridesFromCv(r, { independent: true, uniquePrefix: presetId });
           const newPreset = {
-            id: `preset-${Date.now().toString(36)}`,
+            id: presetId,
             name,
             description: "Enfoque reestructurado con SenseNova IA",
             overrides,

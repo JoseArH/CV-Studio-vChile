@@ -1211,12 +1211,24 @@ def resolve_cv(
         active_preset_id = preset.get("id", "preset-integral")
 
     overrides = (preset or {}).get("overrides") or {}
-    translations = (data.get("translations") or {}).get(active_lang, {}) if active_lang != "es" else {}
+    is_independent = bool(
+        overrides.get("independent")
+        or isinstance(overrides.get("sections"), list)
+        or isinstance(overrides.get("skills"), list)
+    )
+    translations = (
+        {}
+        if is_independent
+        else ((data.get("translations") or {}).get(active_lang, {}) if active_lang != "es" else {})
+    )
 
     personal = copy.deepcopy(data.get("personal") or {})
     if isinstance(overrides.get("personal"), dict):
         for k, v in overrides["personal"].items():
-            if v is not None and v != "":
+            if is_independent:
+                if v is not None:
+                    personal[k] = v
+            elif v is not None and v != "":
                 personal[k] = v
     if translations and isinstance(translations.get("personal"), dict):
         for k, v in translations["personal"].items():

@@ -1647,6 +1647,17 @@ def test_independent_preset_resolve_and_validation():
     assert resolved_base["personal"]["headline"] != "Titular Minería Independiente"
     assert all(s["id"] != "sec-custom-ind" for s in resolved_base["sections"])
 
+    # Independent preset with empty website/linkedin and colliding section ID must NOT leak base personal or EN translations
+    base_master["personal"]["website"] = "https://base-cv.example.com"
+    base_master.setdefault("translations", {}).setdefault("en", {}).setdefault("sections", {})["sec-custom-ind"] = {
+        "title": "Old Base English Title",
+        "items": {},
+    }
+    base_master["presets"][-1]["overrides"]["personal"]["website"] = ""
+    resolved_ind_en = storage.resolve_cv(base_master, preset_id="preset-ind", lang="en")
+    assert resolved_ind_en["personal"]["website"] == ""
+    assert resolved_ind_en["sections"][0]["title"] == "Experiencia Minería"
+
     # Invalid independent overrides are caught by validator
     bad = copy.deepcopy(base_master)
     bad["presets"][-1]["overrides"]["sections"] = "no-es-lista"

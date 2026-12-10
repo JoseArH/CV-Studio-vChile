@@ -1676,11 +1676,12 @@ Reglas:
 
 _ENFOQUE_RESTRUCTURE_SYSTEM = """Eres un arquitecto senior de currículums ATS y diseño editorial en español.
 Tu tarea es reestructurar el currículum entregado para crear un enfoque independiente altamente efectivo, usando las respuestas del usuario.
-Reglas estrictas de veracidad:
+Reglas estrictas:
 1. PROHIBIDO inventar empleos, empresas, fechas, títulos académicos, certificaciones o herramientas que no existan en el CV base o en las respuestas explícitas del usuario.
-2. Puedes reordenar secciones, priorizar o desactivar (`enabled: false`) ítems/habilidades poco relevantes para este enfoque, y reescribir el titular, resumen y viñetas (`bullets`) de experiencias/proyectos para destacar los logros reales más pertinentes al enfoque deseado.
-3. Mantén los `id` originales de secciones, ítems y habilidades siempre que correspondan al mismo elemento.
-4. Devuelve EXCLUSIVAMENTE JSON válido (sin markdown ni comentarios)."""
+2. NO copies ni pegues literalmente el titular, el resumen ni las viñetas previas si pertenecen a otro perfil: DEBES reescribir el `headline`, el `summary` y las viñetas (`bullets`) relevantes usando la terminología, foco e impacto propios del enfoque solicitado y las respuestas del usuario.
+3. Reordena las secciones por pertinencia, desactiva (`enabled: false`) ítems o habilidades que distraigan del enfoque objetivo, y prioriza en visual/ATS las habilidades clave.
+4. Mantén los `id` originales de secciones, ítems y habilidades siempre que correspondan al mismo elemento.
+5. Devuelve EXCLUSIVAMENTE JSON válido (sin markdown ni comentarios)."""
 
 
 def _fallback_enfoque_questions(enfoque_name: str, target_goal: str) -> list[dict[str, Any]]:

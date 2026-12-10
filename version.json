@@ -1,7 +1,7 @@
 {
-  "version": "2.5.0",
+  "version": "2.5.1",
   "recommended": true,
-  "notes": "Enfoques independientes (desde CV actual o PDF/Word/JSON), edición de nombres y reestructuración guiada con SenseNova IA.",
+  "notes": "Flujo mejorado al cargar CV en nuevo enfoque (aplicar directo lo descifrado por SenseNova o complementar con preguntas) y aislamiento total respecto al CV base.",
   "repo": "JoseArH/CV-Studio-vChile",
   "branch": "main"
 }
